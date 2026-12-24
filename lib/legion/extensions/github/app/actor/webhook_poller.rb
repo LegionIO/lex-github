@@ -5,7 +5,7 @@ module Legion
     module Github
       module App
         module Actor
-          class WebhookPoller < Legion::Extensions::Actors::Poll # rubocop:disable Legion/Extension/SelfContainedActorRunnerClass,Legion/Extension/EveryActorRequiresTime
+          class WebhookPoller < Legion::Extensions::Actors::Poll # rubocop:disable Legion/Extension/SelfContainedActorRunnerClass
             def use_runner?    = false
             def check_subtask? = false
             def generate_task? = false
@@ -14,13 +14,12 @@ module Legion
               60
             end
 
-            # rubocop:disable Legion/Extension/ActorEnabledSideEffects
+            # rubocop:disable-next Legion/Extension/ActorEnabledSideEffects
             def enabled?
               github_poll_settings[:owner] && github_poll_settings[:repo]
             rescue StandardError => _e
               false
             end
-            # rubocop:enable Legion/Extension/ActorEnabledSideEffects
 
             def manual
               settings = github_poll_settings

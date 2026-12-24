@@ -1,0 +1,230 @@
+# frozen_string_literal: true
+
+require 'support/technical_events'
+
+RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
+  include TechnicalEventsFixture
+
+  let(:repository) { 'LegionIO/legion-data' }
+  let(:policy) { Legion::Extensions::Github.default_settings.fetch(:technical_events).merge(enabled: true) }
+  let(:runner) { Object.new.extend(described_class) }
+  let(:extension) { Legion::Data::Model::Extension.create(name: 'github', namespace: Legion::Extensions::Github.name) }
+  let(:registered) { Legion::Data::Model::Runner.create(extension_id: extension.id, name: 'technical_events', namespace: described_class.name) }
+  let(:function) { Legion::Data::Model::Function.create(runner_id: registered.id, name: 'collect') }
+  let(:task) { new_task }
+  let(:feed) { Legion::Data::Model::Github::GithubTechnicalFeed }
+  let(:head_sha) { 'a' * 40 }
+  let(:merge_sha) { 'b' * 40 }
+  let(:date) { Time.utc(2026, 1, 2) }
+  let(:responses) { [] }
+  let(:requests) { [] }
+  let(:client) { Legion::Extensions::Github::Client.new }
+
+  before(:context) { @database = TechnicalEventsFixture.setup }
+  after(:context) { @database.disconnect }
+  around { |example| @database.transaction(rollback: :always) { example.run } }
+
+  before do
+    allow(runner).to receive_messages(settings: { technical_events: policy }, data_connected?: true)
+    allow(Legion::Extensions::Github::Client).to receive(:new).and_return(client)
+    stubs = Faraday::Adapter::Test::Stubs.new
+    stubs.post('/graphql') do |request|
+      requests << Legion::JSON.load(request.body)
+      response = responses.shift
+      raise 'unexpected request' unless response
+
+      body = { data: { repository: { nameWithOwner: repository, visibility: 'PUBLIC' }.merge(response) } }
+      [200, { 'Content-Type' => 'application/json', 'Date' => date.httpdate }, Legion::JSON.dump(body)]
+    end
+    connection = Faraday.new(url: 'https://api.github.com') do |http|
+      http.request :json
+      http.response :json
+      http.adapter :test, stubs
+    end
+    allow(client).to receive(:connection).with(owner: 'LegionIO', repo: 'legion-data').and_return(connection)
+  end
+
+  def collect(source: task, **extra)
+    runner.collect(repository: repository, task_id: source.id, **extra)
+  end
+
+  it 'declares the scheduled function and persistent output without exposing a tool' do
+    expect(described_class.public_instance_methods(false)).to eq([:collect])
+    definition = described_class.definition_for(:collect)
+    expect(definition).to include(remote_invocable: true, mcp_exposed: false)
+    expect(definition.fetch(:outputs).select { |_, fields| fields[:persist] }.keys).to match_array(%i[success repository events])
+  end
+
+  it 'uses a disabled feed with exactly the five initial repositories' do
+    defaults = Legion::Extensions::Github.default_settings.fetch(:technical_events)
+    expect(defaults[:enabled]).to be(false)
+    expect(Legion::Extensions::Github.technical_repositories(policy: defaults)).to eq(
+      %w[LegionIO/LegionIO LegionIO/legion-data LegionIO/legion-transport LegionIO/legion-settings LegionIO/legion-llm]
+    )
+    policy[:enabled] = false
+    expect(collect).to include(status: 'task.skipped', reason: :disabled)
+    expect(requests).to be_empty
+  end
+
+  it 'rejects arbitrary repositories and training loops even in operator input' do
+    %w[LegionIO/* other/legion-data LegionIO/../project LegionIO/lex-agentic-memory LegionIO/legion-gaia LegionIO/lex-synapse
+       LegionIO/lex-mind-growth LegionIO/lex-coldstart].each do |name|
+      expect { Legion::Extensions::Github.technical_repositories(policy: policy.merge(repositories: [name])) }.to raise_error(ArgumentError)
+    end
+    expect(runner.collect(repository: 'LegionIO/lex-untracked', task_id: task.id)).to include(reason: :untracked_repository)
+    expect(collect(source: new_task(repo: 'LegionIO/LegionIO'))).to include(reason: :untracked_task)
+    expect(collect(source: new_task.update(status: 'task.completed'))).to include(reason: :untracked_task)
+    expect(collect(source: new_task.update(parent_id: task.id))).to include(reason: :untracked_task)
+    expect(runner.collect(repository: repository)).to include(status: 'task.skipped')
+    expect(requests).to be_empty
+  end
+
+  it 'filters self-work, generated and incomplete evidence before choosing one exact revision' do
+    policy[:excluded_changes] = ["#{repository}#6"]
+    policy[:excluded_authors] = ['ignored']
+    excluded = [
+      issue(number: 2, author: { __typename: 'Bot', login: 'robot' }), issue(number: 3, body: 'Derived from GAIA'),
+      issue(number: 4, author: { __typename: 'User', login: 'ignored' }), issue(number: 5, title: 'Trial work'), issue(number: 6),
+      issue(number: 7, labels: { nodes: [{ name: 'fleet:received' }], pageInfo: { hasNextPage: false } })
+    ]
+    responses << page(issues: [*excluded, issue])
+    result = collect(api_url: 'https://invalid.example', token: 'not-forwarded', page: 500)
+    reference = "github:#{repository}:issue:1"
+    expect(result[:events]).to eq([{ source: 'github', kind: 'open_issue', state: 'OPEN', repository: repository, number: 1, title: 'Queue fairness',
+                                     author: 'contributor', author_association: 'MEMBER', source_id: reference,
+                                     event_id: "#{reference}:2026-01-01T01:00:00Z", url: "https://github.com/#{repository}/issues/1",
+                                     revision: '2026-01-01T01:00:00Z', occurred_at: '2026-01-01T01:00:00Z' }])
+    expect(requests.first.fetch(:query)).to start_with('query Changes')
+    expect(requests.first.fetch(:variables)).to eq(owner: 'LegionIO', repo: 'legion-data', size: policy[:page_size], issues: nil, pulls: nil)
+    expect(feed.first.pending).not_to include('Detailed report')
+  end
+
+  it 'binds required checks to the PR head, omits scheduled and optional runs and trusts only same-repository closing links' do
+    excluded = [pull(number: 7, headRefName: 'codex/revision'), pull(number: 8, files: { nodes: [{ path: 'lib/gaia.rb' }], pageInfo: { hasNextPage: false } }),
+                pull(number: 9, files: nil)]
+    responses << page(pulls: [*excluded, pull]) << evidence(checks: [check, check(name: 'lint', conclusion: 'FAILURE'),
+                                                                     check(event: 'schedule', conclusion: 'FAILURE'), check(isRequired: false)])
+    change = collect.fetch(:events).fetch(0)
+    expect(change).to include(kind: 'merged_pull_request', state: 'MERGED', revision: merge_sha, event_id: "github:#{repository}:pull:2:#{merge_sha}",
+                              head_sha: head_sha, closes: [1], checks: { passed: 1, failed: 1, pending: 0, skipped: 0 })
+    expect(requests.last[:variables][:number]).to eq(2)
+    expect(requests.last[:query]).to start_with('query Evidence')
+  end
+
+  it 'checks every changed path at the same head before accepting a large merge' do
+    first = pull(files: { nodes: [{ path: 'lib/normal.rb' }], pageInfo: { hasNextPage: true, endCursor: 'file-100' } })
+    second = pull(files: { nodes: [{ path: 'lib/final.rb' }], pageInfo: { hasNextPage: false } })
+    responses << page(pulls: [first]) << { pullRequest: second } << evidence
+    expect(collect[:events].first[:revision]).to eq(merge_sha)
+    expect(requests[1][:query]).to start_with('query Paths')
+    expect(requests[1][:variables][:after]).to eq('file-100')
+  end
+
+  it 'rejects a self-reference on a later page or an unverified tail without exceeding the request budget' do
+    first = pull(files: { nodes: [{ path: 'lib/normal.rb' }], pageInfo: { hasNextPage: true, endCursor: 'file-100' } })
+    second = pull(files: { nodes: [{ path: 'lib/agentic/late.rb' }], pageInfo: { hasNextPage: false } })
+    responses << page(pulls: [first, pull(number: 3)]) << { pullRequest: second }
+    expect(collect).to include(status: 'task.skipped')
+    policy[:file_pages] = 1
+    responses << page(pulls: [first.merge(number: 3)])
+    expect(collect(source: new_task)).to include(status: 'task.skipped')
+    expect(requests.last[:variables][:pulls]).to eq('cursor-2')
+    expect(requests.size).to eq(3)
+  end
+
+  it 'skips a recent merge before the check window closes, then makes its settled result available' do
+    item = pull(mergedAt: (date - 60).iso8601, updatedAt: (date - 60).iso8601)
+    responses << page(pulls: [item])
+    expect(collect).to include(status: 'task.skipped', events: [])
+    allow(date).to receive(:httpdate).and_return((date + policy[:check_delay_seconds]).httpdate)
+    responses << page(pulls: [item]) << evidence
+    expect(collect(source: new_task)[:events].first.dig(:checks, :passed)).to eq(1)
+  end
+
+  it 'does not score incomplete, duplicate, skipped, unknown or unrelated checks' do
+    variants = [evidence(checks: [check(status: 'IN_PROGRESS')]), evidence(checks: [check, check]),
+                evidence(checks: [check(conclusion: 'SKIPPED')]), evidence(checks: [check(oid: merge_sha)]), evidence(more: true), evidence(checks: [])]
+    variants.each_with_index do |variant, index|
+      responses << page(pulls: [pull]) << variant
+      expect(collect(source: new_task(tenant: "tenant-#{index}"))[:events].first).not_to have_key(:checks)
+    end
+  end
+
+  it 'resumes the next edge after acknowledgement and never advances another tenant' do
+    responses << page(issues: [issue, issue(number: 3)]) << page(issues: [issue(number: 3)]) << page(issues: [issue])
+    result = collect
+    expect(collect).to eq(result)
+    expect(collect(source: new_task)).to include(status: 'task.skipped', reason: :in_progress)
+    task.update(status: 'task.completed', results: Legion::JSON.dump(result))
+    expect(collect(source: new_task)[:events].first[:number]).to eq(3)
+    expect(requests.last[:variables][:issues]).to eq('cursor-1')
+    expect(collect(source: new_task(tenant: 'other'))[:events].first[:number]).to eq(1)
+    expect(requests.last[:variables][:issues]).to be_nil
+    expect(feed.count).to eq(2)
+  end
+
+  it 'revisits failed work with no receipt and refuses to advance a mismatched success' do
+    responses << page(issues: [issue]) << page(issues: [issue])
+    result = collect
+    task.update(status: 'task.failed')
+    replacement = new_task
+    expect(collect(source: replacement)).to eq(result)
+    replacement.update(status: 'task.completed', results: Legion::JSON.dump({ success: true }))
+    expect { collect(source: new_task) }.to raise_error(Legion::Extensions::Github::Error, /matching technical receipt/)
+    expect(requests.size).to eq(2)
+  end
+
+  it 'continues beyond filtered pages and includes the exact boundary once' do
+    responses << page(issues: [issue(title: 'GAIA self review')], more: true) << page(issues: [issue(updatedAt: date.iso8601)])
+    expect(collect).to include(status: 'task.skipped', events: [])
+    expect(collect(source: new_task)).to include(status: 'task.skipped')
+    expect(requests.last[:variables][:issues]).to eq('cursor-1')
+
+    boundary = issue(updatedAt: date.iso8601)
+    allow(date).to receive(:httpdate).and_return((date + 10).httpdate)
+    responses << page(issues: [boundary]) << page(issues: [boundary]) << page(issues: [boundary.merge(updatedAt: (date + 11).iso8601)])
+    confirmed = new_task
+    result = collect(source: confirmed)
+    expect(result[:events].first[:revision]).to eq(boundary[:updatedAt])
+    confirmed.update(status: 'task.completed', results: Legion::JSON.dump(result))
+    expect(collect(source: new_task)).to include(status: 'task.skipped')
+    allow(date).to receive(:httpdate).and_return((date + 12).httpdate)
+    changed = collect(source: new_task)[:events].first
+    expect(changed[:source_id]).to eq(result[:events].first[:source_id])
+    expect(changed[:event_id]).not_to eq(result[:events].first[:event_id])
+  end
+
+  it 'reserves a turn for merges during sustained issue activity without replaying a PR edit' do
+    responses << page(issues: [issue, issue(number: 4)], pulls: [pull])
+    result = collect
+    task.update(status: 'task.completed', results: Legion::JSON.dump(result))
+    second = new_task
+    responses << page(issues: [issue(number: 4)], pulls: [pull]) << evidence
+    merge = collect(source: second)
+    expect(merge[:events].first[:kind]).to eq('merged_pull_request')
+    second.update(status: 'task.completed', results: Legion::JSON.dump(merge))
+    responses << page(pulls: [pull(updatedAt: date.iso8601)])
+    expect(collect(source: new_task)).to include(status: 'task.skipped', events: [])
+  end
+
+  it 'does not save a cursor after a visibility change or a mismatched head' do
+    responses << page(visibility: 'PRIVATE') << page(pulls: [pull])
+    wrong = evidence
+    wrong[:pullRequest][:headRefOid] = merge_sha
+    responses << wrong
+    expect { collect }.to raise_error(Legion::Extensions::Github::Error, /public repository/)
+    expect { collect }.to raise_error(Legion::Extensions::Github::Error, /revision changed/)
+    expect(feed.count).to eq(0)
+  end
+
+  it 'does not let an overlapping response overwrite a newer checkpoint' do
+    responses << page
+    expect(collect).to include(status: 'task.skipped')
+    earlier = feed.first
+    later = feed.first
+    updates = { checkpoint: {}, advanced: { issues: { after: 'new' } }, event: nil, task_id: task.id }
+    expect(later.claim(**updates)).to be(true)
+    expect(earlier.claim(**updates, advanced: {})).to be(false)
+    expect(Legion::JSON.load(earlier.refresh.checkpoint)).to eq(updates[:advanced])
+  end
+end

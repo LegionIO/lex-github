@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require 'legion/extensions/github/version'
+require 'legion/extensions/github/settings'
+require 'legion/extensions/github/data'
 require 'legion/extensions/github/errors'
 require 'legion/extensions/github/middleware/rate_limit'
 require 'legion/extensions/github/middleware/scope_probe'
@@ -51,6 +53,28 @@ module Legion
   module Extensions
     module Github
       extend Legion::Extensions::Core if Legion::Extensions.const_defined? :Core, false
+
+      # The scheduler needs a durable checkpoint. Other GitHub runners still
+      # run without Data and do not install this schema when polling is off.
+      def self.data_required?(**)
+        policy = settings[:technical_events]
+        policy.is_a?(Hash) && policy[:enabled] == true && policy[:only] == true
+      end
+
+      def self.data_migrations_available?(**)
+        settings[:technical_events]&.[](:enabled) == true
+      end
+
+      def self.runner_files(**)
+        policy = settings.fetch(:technical_events)
+        super().select do |file|
+          File.basename(file) == 'technical_events.rb' ? policy[:enabled] == true && data_connected? : policy[:only] != true
+        end
+      end
+
+      def self.mcp_tools?(**)
+        settings[:technical_events]&.[](:only) != true
+      end
 
       CLI_COMMANDS = {
         'auth' => {

@@ -1,0 +1,80 @@
+# frozen_string_literal: true
+
+require 'sequel'
+require 'sequel/extensions/migration'
+
+# Standalone specs record the host's runner declarations without loading the
+# daemon or making it a dependency of the GitHub client.
+module Legion
+  module Extensions
+    module Definitions
+      def definition(name, **fields)
+        (@definitions ||= {})[name] = fields
+      end
+
+      def definition_for(name)
+        @definitions.fetch(name)
+      end
+    end
+  end
+end
+
+require 'legion/extensions/github/runners/technical_events'
+
+module TechnicalEventsFixture
+  def self.setup
+    database = Sequel.sqlite
+    Sequel::Model.db = database
+    migrations = File.join(Gem.loaded_specs.fetch('legion-data').full_gem_path, 'lib/legion/data/migrations')
+    %w[004_add_extensions 005_add_runners 006_add_functions 008_add_tasks 024_add_tenant_partition_columns 032_add_task_cancelled_at].each do |name|
+      load File.join(migrations, "#{name}.rb")
+      Sequel::Migration.descendants.pop.apply(database, :up)
+    end
+    Sequel::Migrator.run(database, File.expand_path('../../lib/legion/extensions/github/data/migrations', __dir__))
+
+    require 'legion/data/models/extension'
+    require 'legion/data/models/runner'
+    require 'legion/data/models/function'
+    require 'legion/data/models/task'
+    require 'legion/extensions/github/data/models/github_technical_feed'
+    database
+  end
+
+  def new_task(tenant: nil, repo: repository, **)
+    Legion::Data::Model::Task.create(function_id: function.id, function_args: Legion::JSON.dump({ repository: repo }),
+                                     status: 'task.queued', tenant_id: tenant)
+  end
+
+  def issue(number: 1, **changes)
+    { number: number, title: 'Queue fairness', body: 'Detailed report', state: 'OPEN', updatedAt: '2026-01-01T01:00:00Z',
+      author: { __typename: 'User', login: 'contributor' }, authorAssociation: 'MEMBER',
+      labels: { nodes: [], pageInfo: { hasNextPage: false } } }.merge(changes)
+  end
+
+  def pull(number: 2, **changes)
+    issue(number: number, state: 'MERGED', mergedAt: '2026-01-01T00:00:00Z', mergeCommit: { oid: merge_sha },
+          headRefName: 'fix/queue', headRefOid: head_sha,
+          files: { nodes: [{ path: 'lib/queue.rb' }], pageInfo: { hasNextPage: false } }).merge(changes)
+  end
+
+  def stream(nodes:, more: false, **)
+    { edges: nodes.map { |node| { cursor: "cursor-#{node[:number]}", node: node } }, pageInfo: { hasNextPage: more } }
+  end
+
+  def page(issues: [], pulls: [], more: false, **attributes)
+    { issues: stream(nodes: issues, more: more), pulls: stream(nodes: pulls) }.merge(attributes)
+  end
+
+  def check(name: 'RSpec', conclusion: 'SUCCESS', event: 'pull_request', oid: head_sha, **changes)
+    { __typename: 'CheckRun', name: name, status: 'COMPLETED', conclusion: conclusion, isRequired: true,
+      checkSuite: { commit: { oid: oid }, workflowRun: { event: event } } }.merge(changes)
+  end
+
+  def evidence(checks: [check], more: false, **)
+    links = [{ number: 1, repository: { nameWithOwner: repository } }, { number: 77, repository: { nameWithOwner: 'other/repo' } }]
+    rollup = { contexts: { nodes: checks, pageInfo: { hasNextPage: more } } }
+    { pullRequest: { headRefOid: head_sha, mergeCommit: { oid: merge_sha },
+                     closingIssuesReferences: { nodes: links, pageInfo: { hasNextPage: false } },
+                     commits: { nodes: [{ commit: { oid: head_sha, statusCheckRollup: rollup } }] } } }
+  end
+end

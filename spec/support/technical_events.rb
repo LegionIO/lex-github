@@ -45,6 +45,10 @@ module TechnicalEventsFixture
                                      status: 'task.queued', tenant_id: tenant)
   end
 
+  def scheduled_task(slot:, schedule: 1, **)
+    new_task(**).update(payload: Legion::JSON.dump({ schedule_id: schedule, occurrence_id: slot }))
+  end
+
   def issue(number: 1, **changes)
     { number: number, title: 'Queue fairness', body: 'Detailed report', state: 'OPEN', updatedAt: '2026-01-01T01:00:00Z',
       createdAt: '2025-12-30T09:00:00Z', stateReason: nil, timelineItems: { nodes: [] },

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.3.11] - 2026-12-24
+
+### Fixed
+- Ignore older deliveries from the same schedule once a later collection has persisted its receipt or an idle scan has saved its cursor. A retry of the pending task returns its own event. Failed collection leaves the previous cursor available.
+
 ## [0.3.10] - 2026-12-24
 
 ### Added

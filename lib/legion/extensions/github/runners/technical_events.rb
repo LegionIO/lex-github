@@ -47,8 +47,17 @@ module Legion
             checkpoint, replay = feed.checkpoint_for(task_id: task[:id])
             return { event: replay, reason: :in_progress } unless checkpoint
 
+            # Use the registered task's envelope, never schedule IDs supplied
+            # as runner arguments. A delayed poll cannot consume a later item.
+            position = feed.scheduled_occurrence(task: task)
+            previous = checkpoint[:occurrence]
+            if previous && position && previous[:schedule_id] == position[:schedule_id] && previous[:occurrence_id] >= position[:occurrence_id]
+              return { reason: :superseded }
+            end
+
             source = Legion::Extensions::Github::Helpers::TechnicalChanges.new(repository: repository, policy: policy)
             event, advanced = source.collect(checkpoint: checkpoint)
+            advanced[:occurrence] = position if position
             unless feed.claim(checkpoint: checkpoint, advanced: advanced, event: event, task_id: task[:id])
               _, matching = model.where(scope).first.checkpoint_for(task_id: task[:id])
               return { event: matching, reason: :superseded }

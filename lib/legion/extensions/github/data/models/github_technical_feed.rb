@@ -32,7 +32,26 @@ module Legion
               raise Legion::Extensions::Github::Error, 'GitHub source task completed without its matching technical receipt'
             end
 
-            [pending.fetch(:checkpoint), nil]
+            checkpoint = pending.fetch(:checkpoint)
+            # An older receipt can still prove its scheduled position through
+            # the completed task even when the checkpoint lacks this field.
+            position = scheduled_occurrence(task: task)
+            checkpoint[:occurrence] = position if position
+            [checkpoint, nil]
+          end
+
+          def scheduled_occurrence(task:, **)
+            return unless task[:payload]
+
+            payload = json_load(task[:payload])
+            return unless payload.is_a?(Hash) && payload.key?(:occurrence_id)
+
+            ids = payload.slice(:schedule_id, :occurrence_id)
+            unless ids.size == 2 && ids.values.all? { |id| id.is_a?(Integer) && id.positive? }
+              raise ArgumentError, 'scheduled GitHub collection requires positive schedule and occurrence IDs'
+            end
+
+            ids
           end
 
           # Optimistic claim after GitHub responds. No Data connection or

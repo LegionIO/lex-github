@@ -242,6 +242,65 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
     expect(requests.first.dig(:variables, :issues)).to eq('cursor-1')
   end
 
+  it 'prevents an older delivery from spending a new revision after a later scheduled receipt' do
+    first = scheduled_task(slot: 1)
+    second = scheduled_task(slot: 2)
+    third = scheduled_task(slot: 3)
+    responses << page(issues: [issue, issue(number: 2)]) << page(issues: [issue(number: 2)])
+    result = collect(source: second, schedule_id: 100, occurrence_id: 4)
+    expect(collect(source: second)).to eq(result)
+    expect(collect(source: third)).to include(status: 'task.skipped', reason: :in_progress)
+    second.update(status: 'task.completed', results: Legion::JSON.dump(result))
+    before = feed.first.values
+    expect(collect(source: first, schedule_id: 2, occurrence_id: 99)).to include(status: 'task.skipped', reason: :superseded)
+    expect(collect(source: scheduled_task(slot: 2))).to include(status: 'task.skipped', reason: :superseded)
+    expect(feed.first.values).to eq(before)
+    expect(requests.size).to eq(1)
+    expect(collect(source: third)[:events].first[:number]).to eq(2)
+    expect(requests.last[:variables][:issues]).to eq('cursor-1')
+  end
+
+  it 'keeps the scheduled position after idle and manual polls without suppressing an independent schedule' do
+    responses << page << page << page << page
+    expect(collect(source: scheduled_task(slot: 20))).to include(reason: :no_changes)
+    expect(collect(source: new_task, schedule_id: 1, occurrence_id: 50)).to include(reason: :no_changes)
+    expect(collect(source: scheduled_task(slot: 19))).to include(reason: :superseded)
+    expect(collect(source: scheduled_task(slot: 19, tenant: 'other'))).to include(reason: :no_changes)
+    expect(collect(source: scheduled_task(slot: 2, schedule: 2))).to include(reason: :no_changes)
+    expect(requests.size).to eq(4)
+  end
+
+  it 'honors earlier versions of a saved scheduled receipt and never skips its unconsumed successor' do
+    previous = scheduled_task(slot: 20)
+    event = { event_id: 'opaque-earlier-receipt' }
+    previous.update(status: 'task.completed', results: Legion::JSON.dump({ success: true, repository: repository, events: [event] }))
+    feed.create(tenant_id: '', repository: repository, pending_task_id: previous.id,
+                pending: Legion::JSON.dump({ event: event, checkpoint: { issues: { after: 'old-cursor', before: (date - 1).iso8601 } } }))
+    expect(collect(source: scheduled_task(slot: 15))).to include(reason: :superseded)
+    expect(requests).to be_empty
+    responses << page(issues: [issue])
+    expect(collect(source: scheduled_task(slot: 21))[:events].first[:number]).to eq(1)
+    expect(requests.first[:variables][:issues]).to eq('old-cursor')
+  end
+
+  it 'keeps the same occurrence eligible after a failed delivery or unsuccessful source query' do
+    first = scheduled_task(slot: 5)
+    replacement = scheduled_task(slot: 5)
+    responses << page(issues: [issue]) << page(visibility: 'PRIVATE') << page(issues: [issue])
+    receipt = collect(source: first)
+    first.update(status: 'task.failed')
+    expect { collect(source: replacement) }.to raise_error(Legion::Extensions::Github::Error)
+    expect(collect(source: replacement)).to eq(receipt)
+    expect(requests.size).to eq(3)
+  end
+
+  it 'rejects invalid occurrence coordinates in a stored payload before acquiring a page' do
+    expect { collect(source: scheduled_task(slot: '20')) }.to raise_error(ArgumentError, /schedule and occurrence/)
+    expect { collect(source: scheduled_task(slot: 1, schedule: nil)) }.to raise_error(ArgumentError, /schedule and occurrence/)
+    expect(requests).to be_empty
+    expect(feed.count).to eq(0)
+  end
+
   it 'rejects bounds that would starve historical work or exceed GitHub page limits' do
     { history_commits: 101, history_episodes: 0, refresh_every: 1 }.each do |key, value|
       original = policy.fetch(key)

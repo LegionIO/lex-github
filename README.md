@@ -219,6 +219,13 @@ existing cursor, so an old backlog can continue in later jobs. If the selected
 range has no eligible item the task
 returns `task.skipped`, so no downstream relationship starts.
 
+From 0.3.11 a delayed poll from the same schedule cannot consume another
+revision after a later scheduled poll has advanced the checkpoint. The
+collector reads the occurrence from the persisted task envelope. Runner
+arguments cannot override it. A retry of the same unfinished task receives
+its original event. A different poll waits for that task to finish, and a
+failure keeps the previous cursor available.
+
 ### Repositories
 - `list_repos`, `get_repo`, `create_repo`, `update_repo`, `delete_repo`, `list_branches`, `list_tags`
 

@@ -7,6 +7,8 @@
 ### Added
 - Added an opt-in, read-only GitHub task for public open issues and merged pull requests. It excludes generated and self-improvement work, checks changed paths and records required CI evidence for the pull request head.
 - Added bounded pagination and one durable checkpoint per tenant and repository. The source waits for a matching persisted task result before advancing. Empty polls skip downstream work.
+- Preserve earlier required check failures and recoveries separately from the final head, with explicit history limits and evidence gaps. Inspect same-repository closing events and reopenings before reporting links.
+- Give new revisions a configurable share of polls while historical pages continue from their existing checkpoints.
 - Added a dedicated collector profile. Collection requires a host that persists declared task outputs, `legion-data >= 1.11.7` and `legion-settings >= 1.4.5`.
 
 ## [0.3.9] - 2026-04-17

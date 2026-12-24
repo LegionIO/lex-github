@@ -13,6 +13,7 @@ module Legion
         {
           technical_events: {
             enabled: false, only: false, interval_seconds: 120, page_size: 8, file_pages: 4, timeout_seconds: 10, check_delay_seconds: 600,
+            history_commits: 12, history_episodes: 8, refresh_every: 4,
             repositories: %w[LegionIO/LegionIO LegionIO/legion-data LegionIO/legion-transport LegionIO/legion-settings LegionIO/legion-llm],
             excluded_authors: [], excluded_changes: []
           }

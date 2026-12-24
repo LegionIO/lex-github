@@ -73,6 +73,13 @@ module Legion
             pages = policy.fetch(:file_pages)
             timeout = policy.fetch(:timeout_seconds)
             delay = policy.fetch(:check_delay_seconds)
+            refresh = policy.fetch(:refresh_every)
+            raise ArgumentError, 'technical_events.refresh_every must be at least two' unless refresh.is_a?(Integer) && refresh >= 2
+
+            %i[history_commits history_episodes].each do |key|
+              limit = policy.fetch(key)
+              raise ArgumentError, "technical_events.#{key} must be an integer in 1..100" unless limit.is_a?(Integer) && limit.between?(1, 100)
+            end
             raise ArgumentError, 'technical_events.page_size must be an integer in 1..100' unless size.is_a?(Integer) && size.between?(1, 100)
             raise ArgumentError, 'technical_events.file_pages must be positive' unless pages.is_a?(Integer) && pages.positive?
             raise ArgumentError, 'technical_events.timeout_seconds must be positive' unless timeout.is_a?(Integer) && timeout.positive?

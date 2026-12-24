@@ -178,6 +178,9 @@ The extension creates no schedules itself.
 | `file_pages` | 4 | Maximum pages of 100 paths per PR. Incomplete path lists are excluded |
 | `timeout_seconds` | 10 | Connection and response timeout for each request |
 | `check_delay_seconds` | 600 | Time after merge to let required checks settle |
+| `history_commits` | 12 | Number of most recent PR commits to examine, from 1 to 100 |
+| `history_episodes` | 8 | Maximum historical failure sequences to return, from 1 to 100 |
+| `refresh_every` | 4 | During a backlog, reserve every fourth poll for newer revisions. Minimum 2 |
 | `excluded_authors` | `[]` | Additional GitHub logins to omit |
 | `excluded_changes` | `[]` | Additional `owner/repo#number` references to omit, including unmarked local trials |
 
@@ -194,10 +197,26 @@ closing references. `checks` counts required pull-request workflow runs at the
 original head SHA. Scheduled runs and unrelated pushes cannot grade a merge.
 Missing, ambiguous, incomplete and skipped-only checks leave the result ungraded.
 
+`check_history` describes earlier required checks separately from the final
+grade. A recovery requires a later successful check on a different commit in
+the same workflow with the same name. A gap interrupts the sequence. Each PR
+still produces one event. The history reports the total and examined commit
+counts, whether the configured window truncated the evidence and whether
+observations were missing or ambiguous.
+
+`issue_links` records the observed state and reopening history of linked
+issues, including GitHub's latest closing event when available. A reference
+alone does not prove a fix. The collector checks linked issues for excluded
+work before returning a PR. It fetches no details for foreign links. Open
+issues include creation and reopening times without a check grade.
+
 The extension migration creates `github_technical_feeds` with one checkpoint per
 tenant and repository. A subsequent job advances past a claimed revision only
 after the previous source task saved the matching receipt. Failure leaves the
-revision eligible for a later poll. If the scan has no eligible item the task
+revision eligible for a later poll. New work can arrive while an older scan is
+still running. The periodic refresh reads a newer time range and preserves the
+existing cursor, so an old backlog can continue in later jobs. If the selected
+range has no eligible item the task
 returns `task.skipped`, so no downstream relationship starts.
 
 ### Repositories

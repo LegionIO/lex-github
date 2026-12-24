@@ -3,6 +3,7 @@
 require 'time'
 require 'legion/extensions/github/client'
 require 'legion/extensions/github/errors'
+require 'legion/extensions/github/helpers/check_history'
 
 module Legion
   module Extensions
@@ -18,7 +19,8 @@ module Legion
                 issues(first:$size, after:$issues, states:OPEN, orderBy:{field:UPDATED_AT,direction:DESC}) {
                   pageInfo { hasNextPage }
                   edges { cursor node {
-                    number title body state updatedAt author { __typename login } authorAssociation
+                    number title body state stateReason createdAt updatedAt author { __typename login } authorAssociation
+                    timelineItems(last:1, itemTypes:[REOPENED_EVENT]) { nodes { ... on ReopenedEvent { createdAt } } }
                     labels(first:100) { nodes { name } pageInfo { hasNextPage } }
                   } }
                 }
@@ -48,19 +50,19 @@ module Legion
           GRAPHQL
 
           CHECKS = <<~GRAPHQL
-            query Evidence($owner:String!, $repo:String!, $number:Int!) {
+            query Evidence($owner:String!, $repo:String!, $number:Int!, $depth:Int!) {
               repository(owner:$owner, name:$repo) {
                 nameWithOwner visibility
                 pullRequest(number:$number) {
-                  headRefOid mergeCommit { oid }
-                  closingIssuesReferences(first:100) { nodes { number repository { nameWithOwner } } pageInfo { hasNextPage } }
-                  commits(last:1) { nodes { commit {
+                  headRefOid mergedAt mergeCommit { oid }
+                  closingIssuesReferences(first:100) { nodes { id number repository { nameWithOwner } } pageInfo { hasNextPage } }
+                  commits(last:$depth) { totalCount pageInfo { hasPreviousPage } nodes { commit {
                     oid statusCheckRollup { contexts(first:100) {
                       pageInfo { hasNextPage } nodes {
                         __typename
                         ... on CheckRun {
-                          isRequired(pullRequestNumber:$number) name status conclusion
-                          checkSuite { commit { oid } workflowRun { event } }
+                          isRequired(pullRequestNumber:$number) name status conclusion completedAt
+                          checkSuite { commit { oid } workflowRun { event workflow { id } } }
                         }
                         ... on StatusContext { isRequired(pullRequestNumber:$number) }
                       }
@@ -68,6 +70,28 @@ module Legion
                   } } }
                 }
               }
+            }
+          GRAPHQL
+
+          # Resolve only previously identified links to this public repository.
+          # Cross-repository references never fetch a title or description.
+          LINKS = <<~GRAPHQL
+            query Links($owner:String!, $repo:String!, $ids:[ID!]!) {
+              repository(owner:$owner, name:$repo) { nameWithOwner visibility }
+              nodes(ids:$ids) { ... on Issue {
+                id number title body state stateReason createdAt closedAt author { __typename login }
+                labels(first:100) { nodes { name } pageInfo { hasNextPage } }
+                repository { nameWithOwner visibility }
+                timelineItems(last:2, itemTypes:[CLOSED_EVENT,REOPENED_EVENT]) { nodes {
+                  __typename
+                  ... on ReopenedEvent { createdAt }
+                  ... on ClosedEvent { createdAt closer {
+                    __typename
+                    ... on PullRequest { number mergeCommit { oid } repository { nameWithOwner } }
+                    ... on Commit { oid repository { nameWithOwner } }
+                  } }
+                } }
+              } }
             }
           GRAPHQL
 
@@ -89,7 +113,7 @@ module Legion
             @policy.fetch(:file_pages).times do |index|
               if index.positive?
                 variables = { number: node.fetch('number'), after: files.fetch('pageInfo').fetch('endCursor') }
-                pull = revision(document: FILES, variables: variables, head: node.fetch('headRefOid'), merge: node.dig('mergeCommit', 'oid'))
+                pull, = revision(document: FILES, variables: variables, head: node.fetch('headRefOid'), merge: node.dig('mergeCommit', 'oid'))
                 files = pull.fetch('files')
               end
               return false if files.fetch('nodes').any? { |file| file.fetch('path').match?(Legion::Extensions::Github::SELF_WORK) }
@@ -98,23 +122,74 @@ module Legion
             false
           end
 
-          def evidence(number:, head:, merge:, **)
-            pull = revision(document: CHECKS, variables: { number: number }, head: head, merge: merge)
-            links = pull.fetch('closingIssuesReferences')
-            closes = links.fetch('nodes').filter_map { |link| link.fetch('number') if link.dig('repository', 'nameWithOwner')&.casecmp?(@repository) }
-            { closes: closes.uniq.sort, checks: checks(pull: pull, head: head) }.compact
+          def evidence(number:, head:, merge:, **, &)
+            variables = { number: number, depth: @policy.fetch(:history_commits) }
+            pull, observed_at = revision(document: CHECKS, variables: variables, head: head, merge: merge)
+            links = issue_links(references: pull.fetch('closingIssuesReferences'), observed_at: observed_at, &)
+            return unless links
+
+            history = Legion::Extensions::Github::Helpers::CheckHistory.new(policy: @policy)
+            { closes: links.fetch(:issues).map { |issue| issue.fetch(:number) }, issue_links: links }
+              .merge(history.evaluate(pull: pull, head: head))
           end
 
           private
 
+          def issue_links(references:, observed_at:, **, &)
+            linked = references.fetch('nodes').select { |issue| issue.dig('repository', 'nameWithOwner')&.casecmp?(@repository) }
+            ids = linked.to_h { |issue| [issue.fetch('id'), issue.fetch('number')] }
+            truncated = references.dig('pageInfo', 'hasNextPage') != false
+            return { truncated: truncated, observed_at: observed_at.utc.iso8601, issues: [] } if ids.empty?
+
+            _, at, nodes = query(document: LINKS, variables: { ids: ids.keys })
+            return unless complete_links?(nodes: nodes, ids: ids) && block_given? && nodes.all?(&)
+
+            issues = nodes.map { |issue| issue_state(issue: issue) }.sort_by { |issue| issue.fetch(:number) }
+            truncated ||= issues.any? { |issue| issue[:state] == 'CLOSED' && (!issue[:closed_at] || !issue[:closer]) }
+            { truncated: truncated, observed_at: at.utc.iso8601, issues: issues }
+          end
+
+          def complete_links?(nodes:, ids:, **)
+            return false unless nodes.is_a?(Array) && nodes.size == ids.size && nodes.all?(Hash)
+            return false unless nodes.uniq { |issue| issue.fetch('id') }.size == ids.size
+
+            nodes.all? do |issue|
+              issue.dig('repository', 'nameWithOwner')&.casecmp?(@repository) &&
+                issue.dig('repository', 'visibility') == 'PUBLIC' && ids[issue.fetch('id')] == issue.fetch('number')
+            end
+          end
+
+          def issue_state(issue:, **)
+            timeline = issue.fetch('timelineItems').fetch('nodes')
+            reopened = timeline.reverse.find { |item| item['__typename'] == 'ReopenedEvent' }
+            closer = latest_closer(item: timeline.last) if issue['state'] == 'CLOSED'
+            { number: issue.fetch('number'), created_at: issue.fetch('createdAt'), state: issue.fetch('state'),
+              state_reason: issue['stateReason'], closed_at: issue['closedAt'], reopened_at: reopened&.fetch('createdAt'), closer: closer }
+          end
+
+          def latest_closer(item:, **)
+            return unless item && item['__typename'] == 'ClosedEvent'
+
+            entity = item['closer']
+            return unless entity&.dig('repository', 'nameWithOwner')&.casecmp?(@repository)
+
+            sha = case entity['__typename']
+                  when 'PullRequest' then entity.dig('mergeCommit', 'oid')
+                  when 'Commit' then entity['oid']
+                  end
+            return unless sha
+
+            { repository: @repository, number: entity['number'], sha: sha, at: item.fetch('createdAt') }
+          end
+
           def revision(document:, variables:, head:, merge:, **)
-            repository, = query(document: document, variables: variables)
+            repository, at = query(document: document, variables: variables)
             pull = repository.fetch('pullRequest')
             unless pull.fetch('headRefOid') == head && pull.dig('mergeCommit', 'oid') == merge
               raise Legion::Extensions::Github::Error, 'GitHub revision changed while collecting evidence'
             end
 
-            pull
+            [pull, at]
           end
 
           def query(document:, variables:, **)
@@ -131,39 +206,7 @@ module Legion
               raise Legion::Extensions::Github::Error, 'GitHub did not confirm the requested public repository'
             end
 
-            [repository, Time.httpdate(response.headers.fetch('date'))]
-          end
-
-          def checks(pull:, head:, **)
-            commit = pull.dig('commits', 'nodes', 0, 'commit')
-            return unless commit && commit['oid'] == head
-
-            data = commit.dig('statusCheckRollup', 'contexts')
-            return unless data && data.dig('pageInfo', 'hasNextPage') == false
-
-            required = data.fetch('nodes').select { |check| check.fetch('isRequired') == true }
-            return unless required.all? { |check| check['__typename'] == 'CheckRun' && check.dig('checkSuite', 'commit', 'oid') == head }
-            return unless required.all? { |run| run.dig('checkSuite', 'workflowRun', 'event') }
-
-            runs = required.select { |run| run.dig('checkSuite', 'workflowRun', 'event') == 'pull_request' }
-            return if runs.empty? || runs.uniq { |run| run.fetch('name') }.size != runs.size
-
-            check_totals(runs: runs)
-          end
-
-          def check_totals(runs:, **)
-            return unless runs.all? { |run| run['status'] == 'COMPLETED' && run['conclusion'] }
-
-            counts = { passed: 0, failed: 0, pending: 0, skipped: 0 }
-            runs.each do |run|
-              case run.fetch('conclusion')
-              when 'SUCCESS' then counts[:passed] += 1
-              when 'FAILURE', 'TIMED_OUT' then counts[:failed] += 1
-              when 'SKIPPED', 'NEUTRAL' then counts[:skipped] += 1
-              else return nil
-              end
-            end
-            counts if counts[:passed].positive? || counts[:failed].positive?
+            [repository, Time.httpdate(response.headers.fetch('date')), body.dig('data', 'nodes')]
           end
         end
       end

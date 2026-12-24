@@ -17,21 +17,44 @@ module Legion
           # Alternate streams so neither a busy issue queue nor a PR backlog can
           # starve the other. One scheduled task owns at most one event.
           def collect(checkpoint:, **)
-            response, now = @source.page(checkpoint: checkpoint)
-            advanced = checkpoint.dup
-            order = checkpoint[:prefer_pulls] ? %i[pulls issues] : %i[issues pulls]
+            count = checkpoint.fetch(:polls, 0) + 1
+            refresh = count >= @policy.fetch(:refresh_every)
+            streams = checkpoint.slice(:issues, :pulls)
+            streams.transform_values! { |stream| newest(stream: stream) } if refresh
+
+            response, now = @source.page(checkpoint: streams)
+            advanced = checkpoint.merge(polls: refresh ? 0 : count)
+            preference = refresh ? :newest_pulls : :prefer_pulls
+            order = checkpoint[preference] ? %i[pulls issues] : %i[issues pulls]
             order.each do |kind|
-              stream = checkpoint.fetch(kind, {})
-              event, advanced[kind] = advance(kind: kind, stream: stream, page: response.fetch(kind.to_s), now: now)
+              event, position = advance(kind: kind, stream: streams.fetch(kind, {}), page: response.fetch(kind.to_s), now: now)
+              advanced[kind] = progress(previous: checkpoint[kind], position: position, refresh: refresh)
               next unless event
 
-              advanced[:prefer_pulls] = kind == :issues
+              advanced[preference] = kind == :issues
               return [event, advanced]
             end
             [nil, advanced]
           end
 
           private
+
+          # While a long scan is open, reserve periodic polls for work above
+          # its upper boundary. Each stream needs just two non-overlapping
+          # ranges. When the older range finishes, promote the recent cursor.
+          def newest(stream:, **)
+            return stream unless stream[:after]
+
+            stream.fetch(:recent) { { since: stream.fetch(:before) } }
+          end
+
+          def progress(previous:, position:, refresh:, **)
+            return position unless previous&.key?(:after)
+            return previous.merge(recent: position) if refresh
+            return position unless previous.key?(:recent)
+
+            position[:after] ? position.merge(recent: previous[:recent]) : previous[:recent]
+          end
 
           # Scan newest first, holding the server-time upper boundary across
           # pages. The next scan includes that second. PR updates after a merge
@@ -72,18 +95,21 @@ module Legion
 
           def eligible?(node:, kind:, **)
             return false unless node.fetch('state') == (kind == :pulls ? 'MERGED' : 'OPEN')
+            return false unless independent?(node: node)
+            return true if kind == :issues
+            return false unless node['files'] && node.dig('mergeCommit', 'oid')
+
+            branch = node.fetch('headRefName')
+            !branch.match?(%r{\A(?:claude|codex|dependabot|renovate|copilot|fleet)/}i) && !branch.match?(Legion::Extensions::Github::SELF_WORK)
+          end
+
+          def independent?(node:, **)
             return false unless eligible_author?(author: node['author'])
             return false if @policy.fetch(:excluded_changes).include?("#{@repository}##{node.fetch('number')}")
             return false if node.dig('labels', 'pageInfo', 'hasNextPage') != false
 
             material = [node.fetch('title'), node.fetch('body'), node.dig('author', 'login')]
             material.concat(node.dig('labels', 'nodes').map { |label| label.fetch('name') })
-            if kind == :pulls
-              return false unless node['files'] && node.dig('mergeCommit', 'oid')
-              return false if node.fetch('headRefName').match?(%r{\A(?:claude|codex|dependabot|renovate|copilot|fleet)/}i)
-
-              material << node.fetch('headRefName')
-            end
             material.none? { |value| value.match?(Legion::Extensions::Github::SELF_WORK) }
           end
 
@@ -108,10 +134,14 @@ module Legion
               url: "https://github.com/#{@repository}/#{issue ? 'issues' : 'pull'}/#{number}",
               source_id: source_id, revision: revision, event_id: "#{source_id}:#{revision}", occurred_at: occurred_at
             }
-            return result if issue
+            if issue
+              return result.merge(created_at: node.fetch('createdAt'), state_reason: node['stateReason'],
+                                  reopened_at: node.dig('timelineItems', 'nodes', -1, 'createdAt'))
+            end
 
             head = node.fetch('headRefOid')
-            result.merge(head_sha: head).merge(@source.evidence(number: number, head: head, merge: revision))
+            evidence = @source.evidence(number: number, head: head, merge: revision) { |related| independent?(node: related) }
+            result.merge(head_sha: head).merge(evidence) if evidence
           end
         end
       end

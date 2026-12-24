@@ -322,6 +322,7 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
       responses << { issue: issue }
       expect(client.recheck_technical_origin(parent_id: task.id)[:success]).to be(true)
       expect(read_origin(event.merge(title: 'different'))).to include(origin_reason: 'changed_receipt')
+      expect(read_origin(event.merge(origin_policy: 'a' * 64))).to include(origin_reason: 'invalid_event')
       expect(reader.read(event: event, parent_id: task.id, tenant_id: 'other')).to include(origin_reason: 'invalid_scope')
       [nil, true, 'SCREENED', 'unverified'].each do |flag|
         expect(read_origin(event.merge(origin_status: flag))).to include(origin_status: 'unverified')

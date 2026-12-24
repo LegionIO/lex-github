@@ -34,6 +34,7 @@ module Legion
             origin = Legion::Extensions::Github::Helpers::TechnicalPolicy.new(repository: @repository, policy: @policy)
             return held(reason: 'excluded') if excluded?(event: event, origin: origin)
             return held(reason: 'unverified') if event.key?(:origin_status) && event[:origin_status] != 'screened'
+            return held(reason: 'invalid_event') if !event.key?(:origin_status) && event.key?(:origin_policy)
 
             @stamp = origin.stamp
             return screened(reason: 'collector') if event[:origin_status] == 'screened' && event[:origin_policy] == @stamp

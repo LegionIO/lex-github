@@ -10,6 +10,7 @@
 
 ### Fixed
 - Match explicit repository and issue exclusions regardless of case. Distinguish a reference to another issue or an ordinary deployment term from direct work on the learning system.
+- Reject a partial origin stamp instead of treating it as an older collector receipt.
 
 ## [0.3.11] - 2026-12-24
 

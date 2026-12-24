@@ -60,7 +60,9 @@ module Legion
             updates = { generation: self[:generation].to_i + 1, checkpoint: json_dump(event ? checkpoint : advanced),
                         pending_task_id: event && task_id, pending: event && json_dump({ checkpoint: advanced, event: event }) }
             if new?
-              self.class.create(values.merge(updates))
+              # A competing first insert must leave the task transaction
+              # usable for reading the winning receipt on PostgreSQL.
+              self.class.db.transaction(savepoint: true) { self.class.create(values.merge(updates)) }
             else
               return false unless self.class.where(id: id, generation: self[:generation]).update(updates).positive?
             end

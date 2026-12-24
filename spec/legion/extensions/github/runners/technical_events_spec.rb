@@ -33,6 +33,7 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
       response = responses.shift
       raise 'unexpected request' unless response
 
+      response = response.call if response.is_a?(Proc)
       body = { data: { repository: { nameWithOwner: repository, visibility: 'PUBLIC' }.merge(response.except(:nodes)), nodes: response[:nodes] } }
       [200, { 'Content-Type' => 'application/json', 'Date' => date.httpdate }, Legion::JSON.dump(body)]
     end
@@ -52,7 +53,7 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
   it 'declares the scheduled function and persistent output without exposing a tool' do
     expect(described_class.public_instance_methods(false)).to eq([:collect])
     definition = described_class.definition_for(:collect)
-    expect(definition).to include(remote_invocable: true, mcp_exposed: false)
+    expect(definition).to include(remote_invocable: true, mcp_exposed: false, conditional_skip: :queued)
     expect(definition.fetch(:outputs).select { |_, fields| fields[:persist] }.keys).to match_array(%i[success repository events])
   end
 
@@ -429,7 +430,7 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
     expect(collect(source: third)).to include(status: 'task.skipped', reason: :in_progress)
     second.update(status: 'task.completed', results: Legion::JSON.dump(result))
     before = feed.first.values
-    expect(collect(source: first, schedule_id: 2, occurrence_id: 99)).to include(status: 'task.skipped', reason: :superseded)
+    expect(collect(source: first, schedule_id: 2, occurrence_id: 99)).to include(status: 'task.skipped', reason: :superseded, skip_if_queued: true)
     expect(collect(source: scheduled_task(slot: 2))).to include(status: 'task.skipped', reason: :superseded)
     expect(feed.first.values).to eq(before)
     expect(requests.size).to eq(1)
@@ -453,6 +454,37 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
     expect(feed.first.pending).not_to include('current', 'untrusted', 'execution_token')
   end
 
+  it 'leaves an already running original in progress if a delayed copy sees a later checkpoint' do
+    source = scheduled_task(slot: 1).update(status: 'task.running')
+    responses << page
+    expect(collect(source: scheduled_task(slot: 2))).to include(reason: :no_changes)
+    saved = feed.first.values.dup
+    expect(collect(source: source)).to include(status: 'task.running', events: [], reason: :superseded)
+    expect(requests.size).to eq(1)
+    expect(feed.first.values).to eq(saved)
+  end
+
+  it 'leaves a competing running task alone after the host declines a stale claim' do
+    source = scheduled_task(slot: 6, overlap_policy: 'allow_one_stale', tenant: 'project')
+    allow(runner).to receive(:task_update) do
+      source.update(status: 'task.running')
+      { changed: false, status: 'task.skipped' }
+    end
+    expect(collect(source: source)).to include(status: 'task.running', reason: :superseded, events: [])
+    expect(requests).to be_empty
+    expect(feed.count).to eq(0)
+  end
+
+  it 'preserves a running delivery when a different task holds the pending event' do
+    responses << page(issues: [issue])
+    expect(collect(source: scheduled_task(slot: 4))[:events].size).to eq(1)
+    saved = feed.first.values.dup
+    source = scheduled_task(slot: 5).update(status: 'task.running')
+    expect(collect(source: source)).to include(status: 'task.running', reason: :in_progress, events: [])
+    expect(feed.first.values).to eq(saved)
+    expect(requests.size).to eq(1)
+  end
+
   it 'leaves an unmarked schedule or a standalone task on the normal runner lifecycle' do
     expect(runner).not_to receive(:task_update)
     responses << page << page << page
@@ -472,6 +504,68 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
     expect(collect(source: source)).to include(reason: :superseded)
     expect(requests).to be_empty
     expect(feed.count).to eq(0)
+  end
+
+  it 'ignores a late response after the source loses ownership during the read' do
+    changes = [{ cancelled_at: date }, { status: 'task.failed' }, { tenant_id: 'other' }, { execution_token: 'later' },
+               { attempt_id: 4 }, { payload: Legion::JSON.dump({ schedule_id: 1, occurrence_id: 99 }) },
+               { function_args: Legion::JSON.dump({ repository: 'LegionIO/legion-settings' }) }]
+    changes.each do |fields|
+      source = scheduled_task(slot: 7, overlap_policy: 'allow_one_stale', tenant: 'project')
+      allow(runner).to receive(:task_update) do
+        source.update(status: 'task.running')
+        true
+      end
+      responses << lambda do
+        source.update(fields)
+        page(issues: [issue])
+      end
+      result = collect(source: source)
+      expect(result).to include(events: [])
+      expect(result[:status]).to eq(source.status == 'task.running' && !source.cancelled_at ? 'task.running' : 'task.skipped')
+      expect(feed.count).to eq(0)
+    end
+  end
+
+  it 'does not advance a committed cursor after an unmarked scheduled task changes while reading' do
+    responses << page
+    expect(collect(source: scheduled_task(slot: 4))).to include(reason: :no_changes)
+    saved = feed.first.values.dup
+    source = scheduled_task(slot: 5)
+    responses << lambda do
+      source.update(status: 'task.running')
+      page
+    end
+    expect(collect(source: source)).to include(status: 'task.running', reason: :superseded)
+    expect(feed.first.values).to eq(saved)
+  end
+
+  it 'reuses the winning pending event when another copy of the same task finishes its read first' do
+    source = scheduled_task(slot: 4, overlap_policy: 'allow_one_stale', tenant: 'project')
+    allow(runner).to receive(:task_update) do
+      source.update(status: 'task.running')
+      true
+    end
+    winner = nil
+    responses << lambda do
+      winner = collect(source: source)
+      page(issues: [issue(number: 2)])
+    end
+    responses << page(issues: [issue])
+    receipt = collect(source: source)
+    expect(receipt).to eq(winner)
+    expect(receipt[:events].first[:number]).to eq(1)
+    expect(collect(source: source)).to eq(winner)
+    expect(requests.size).to eq(2)
+    expect(feed.first.values).to include(generation: 1, pending_task_id: source.id)
+  end
+
+  it 'returns an untracked result without opening task or feed storage when Data is disconnected' do
+    allow(runner).to receive(:data_connected?).and_return(false)
+    expect(Legion::Data::Model::Task).not_to receive(:where)
+    expect(feed).not_to receive(:where)
+    expect(runner.collect(repository: repository, task_id: 10)).to include(status: 'task.skipped', reason: :untracked_task, skip_if_queued: true)
+    expect(requests).to be_empty
   end
 
   it 'propagates unconfirmed updates without recording the occurrence or calling GitHub' do

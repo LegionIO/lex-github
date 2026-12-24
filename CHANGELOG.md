@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.3.13] - 2026-12-24
+
+### Fixed
+- Recheck a scheduled collector's task, tenant, stored occurrence and execution scope after the source read. A cancelled or replaced task can no longer advance the feed or reserve a revision with its late response.
+- Preserve a running poll when a delayed copy loses its claim or finds a newer checkpoint. A superseded queued poll can still skip without reading GitHub.
+- Keep the winning receipt readable when two first polls race to create the same feed in a PostgreSQL transaction.
+
 ## [0.3.12] - 2026-12-24
 
 ### Added

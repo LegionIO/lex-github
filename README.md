@@ -272,6 +272,22 @@ calling GitHub. This distinguishes a slow read from an untouched delivery.
 The stored task owns the attempt and tenant. Older and ordinary schedules
 keep their existing lifecycle.
 
+Before saving a scheduled poll, the collector rechecks the original task in
+a short transaction on the shared database. A cancellation, changed tenant,
+replaced occurrence or lost execution scope during the GitHub read prevents
+that response from advancing the feed. Overlapping deliveries can still read
+the source. The existing generation check admits one update, and a duplicate
+of the same pending task can return the winning event. No database lock is
+held during the GitHub request.
+
+If a late copy cannot claim a poll and the original is still running, the
+collector reports `task.running` with no events. An untouched superseded poll
+reports `task.skipped` with `skip_if_queued`. A compatible host checks that
+condition again at the database write, so a worker that has since started
+retains its task. Older hosts can ignore the condition. Upgrade workers
+before relying on this protection. Neither the checkpoint nor a delayed
+response authorizes republishing a stored task.
+
 ### Repositories
 - `list_repos`, `get_repo`, `create_repo`, `update_repo`, `delete_repo`, `list_branches`, `list_tags`
 

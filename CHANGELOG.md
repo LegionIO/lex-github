@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.3.12] - 2026-12-24
+
+### Added
+- Report technical origin separately from CI results. Check the existing commit window, generated-work declarations and linked issues. Keep an incomplete origin visible as unverified.
+- Recheck one legacy parent through the local client. Bind the short-lived local result to the tenant, task, exact event and active policy without changing saved receipts.
+
+### Fixed
+- Match explicit repository and issue exclusions regardless of case. Distinguish a reference to another issue or an ordinary deployment term from direct work on the learning system.
+
 ## [0.3.11] - 2026-12-24
 
 ### Fixed

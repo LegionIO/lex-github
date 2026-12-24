@@ -2,6 +2,7 @@
 
 require 'legion/extensions/github/settings'
 require 'legion/extensions/github/helpers/technical_source'
+require 'legion/extensions/github/helpers/technical_policy'
 
 module Legion
   module Extensions
@@ -11,6 +12,7 @@ module Legion
           def initialize(repository:, policy:, **)
             @repository = repository
             @policy = policy
+            @origin = Legion::Extensions::Github::Helpers::TechnicalPolicy.new(repository: repository, policy: policy)
             @source = Legion::Extensions::Github::Helpers::TechnicalSource.new(repository: repository, policy: policy)
           end
 
@@ -37,7 +39,43 @@ module Legion
             [nil, advanced]
           end
 
+          # A previous issue timestamp or PR head cannot borrow today's evidence.
+          # Do not touch the scheduled feed, task history or Synapse signal.
+          def recheck(record:, **)
+            issue = record[:kind] == 'open_issue'
+            kind = issue ? :issues : :pulls
+            node = @source.lookup(number: record[:number], issue: issue)
+            return 'changed_revision' unless node && node['number'] == record[:number]
+            return 'changed_revision' unless recorded_revision?(node: node, record: record, issue: issue)
+            return 'excluded' unless eligible?(node: node, kind: kind)
+            return 'excluded' unless issue || @source.independent_files?(node: node)
+
+            reviewed = event(node: node, kind: kind, occurred_at: record[:occurred_at])
+            return 'excluded' unless reviewed
+            return 'incomplete' unless reviewed[:origin_status] == 'screened'
+            return 'changed_evidence' unless unchanged?(reviewed: reviewed, record: record)
+
+            'screened'
+          end
+
           private
+
+          def recorded_revision?(node:, record:, issue:)
+            return node['updatedAt'] == record[:revision] && record[:occurred_at] == record[:revision] if issue
+
+            node.dig('mergeCommit', 'oid') == record[:revision] && node['headRefOid'] == record[:head_sha] &&
+              node['mergedAt'] == record[:occurred_at]
+          end
+
+          def unchanged?(reviewed:, record:)
+            fields = %i[source repository number kind state author title source_id revision event_id occurred_at head_sha checks closes]
+            return false unless reviewed.values_at(*fields) == record.values_at(*fields)
+            return false if record.key?(:check_history) && record[:check_history] != reviewed[:check_history]
+            return true unless record.key?(:issue_links)
+
+            record[:issue_links].is_a?(Hash) && reviewed[:issue_links].is_a?(Hash) &&
+              record[:issue_links].except(:observed_at) == reviewed[:issue_links].except(:observed_at)
+          end
 
           # While a long scan is open, reserve periodic polls for work above
           # its upper boundary. Each stream needs just two non-overlapping
@@ -105,12 +143,12 @@ module Legion
 
           def independent?(node:, **)
             return false unless eligible_author?(author: node['author'])
-            return false if @policy.fetch(:excluded_changes).include?("#{@repository}##{node.fetch('number')}")
+            return false if @origin.excluded?(number: node.fetch('number'))
             return false if node.dig('labels', 'pageInfo', 'hasNextPage') != false
 
-            material = [node.fetch('title'), node.fetch('body'), node.dig('author', 'login')]
+            material = [node.fetch('title'), node.fetch('body')]
             material.concat(node.dig('labels', 'nodes').map { |label| label.fetch('name') })
-            material.none? { |value| value.match?(Legion::Extensions::Github::SELF_WORK) }
+            material.none? { |value| @origin.self_work?(text: value) }
           end
 
           def eligible_author?(author:, **)
@@ -119,7 +157,7 @@ module Legion
             login = author.fetch('login')
             return false if login.empty? || login.match?(/\[bot\]|[-_]bot\z/i)
 
-            @policy.fetch(:excluded_authors).none? { |name| name.casecmp?(login) }
+            !@origin.excluded_author?(login: login)
           end
 
           def event(node:, kind:, occurred_at:, **)
@@ -133,15 +171,22 @@ module Legion
               author: node.dig('author', 'login'), author_association: node.fetch('authorAssociation'),
               url: "https://github.com/#{@repository}/#{issue ? 'issues' : 'pull'}/#{number}",
               source_id: source_id, revision: revision, event_id: "#{source_id}:#{revision}", occurred_at: occurred_at
-            }
+            }.merge(@origin.origin(node: node))
             if issue
               return result.merge(created_at: node.fetch('createdAt'), state_reason: node['stateReason'],
                                   reopened_at: node.dig('timelineItems', 'nodes', -1, 'createdAt'))
             end
 
             head = node.fetch('headRefOid')
-            evidence = @source.evidence(number: number, head: head, merge: revision) { |related| independent?(node: related) }
-            result.merge(head_sha: head).merge(evidence) if evidence
+            assisted = false
+            evidence = @source.evidence(number: number, head: head, merge: revision) do |related|
+              assisted ||= related.fetch('body').match?(Legion::Extensions::Github::Helpers::TechnicalPolicy::ASSISTED)
+              independent?(node: related)
+            end
+            return unless evidence
+
+            evidence[:origin_status] = 'unverified' if assisted || result[:origin_status] != 'screened'
+            result.merge(head_sha: head).merge(evidence)
           end
         end
       end

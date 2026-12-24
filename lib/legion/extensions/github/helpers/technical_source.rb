@@ -4,6 +4,7 @@ require 'time'
 require 'legion/extensions/github/client'
 require 'legion/extensions/github/errors'
 require 'legion/extensions/github/helpers/check_history'
+require 'legion/extensions/github/helpers/technical_policy'
 
 module Legion
   module Extensions
@@ -12,27 +13,44 @@ module Legion
         class TechnicalSource
           # GitHub accepts up to 100 nodes per connection. Truncated evidence
           # must never stand in for a complete file, label or check list.
-          PAGE = <<~GRAPHQL
+          ISSUE_FIELDS = <<~GRAPHQL
+            number title body state stateReason createdAt updatedAt author { __typename login } authorAssociation
+            timelineItems(last:1, itemTypes:[REOPENED_EVENT]) { nodes { ... on ReopenedEvent { createdAt } } }
+            labels(first:100) { nodes { name } pageInfo { hasNextPage } }
+          GRAPHQL
+          PULL_FIELDS = <<~GRAPHQL
+            number title body state updatedAt author { __typename login } authorAssociation
+            headRefName headRefOid mergedAt mergeCommit { oid }
+            labels(first:100) { nodes { name } pageInfo { hasNextPage } }
+            files(first:100) { nodes { path } pageInfo { hasNextPage endCursor } }
+          GRAPHQL
+          PAGE = <<~GRAPHQL.freeze
             query Changes($owner:String!, $repo:String!, $size:Int!, $issues:String, $pulls:String) {
               repository(owner:$owner, name:$repo) {
                 nameWithOwner visibility
                 issues(first:$size, after:$issues, states:OPEN, orderBy:{field:UPDATED_AT,direction:DESC}) {
                   pageInfo { hasNextPage }
                   edges { cursor node {
-                    number title body state stateReason createdAt updatedAt author { __typename login } authorAssociation
-                    timelineItems(last:1, itemTypes:[REOPENED_EVENT]) { nodes { ... on ReopenedEvent { createdAt } } }
-                    labels(first:100) { nodes { name } pageInfo { hasNextPage } }
+                    #{ISSUE_FIELDS}
                   } }
                 }
                 pulls:pullRequests(first:$size, after:$pulls, states:MERGED, orderBy:{field:UPDATED_AT,direction:DESC}) {
                   pageInfo { hasNextPage }
                   edges { cursor node {
-                    number title body state updatedAt author { __typename login } authorAssociation
-                    headRefName headRefOid mergedAt mergeCommit { oid }
-                    labels(first:100) { nodes { name } pageInfo { hasNextPage } }
-                    files(first:100) { nodes { path } pageInfo { hasNextPage endCursor } }
+                    #{PULL_FIELDS}
                   } }
                 }
+              }
+            }
+          GRAPHQL
+
+          # Only an explicit, local recheck supplies a stored issue or PR number.
+          REVISION = <<~GRAPHQL.freeze
+            query Origin($owner:String!, $repo:String!, $number:Int!, $issue:Boolean!) {
+              repository(owner:$owner, name:$repo) {
+                nameWithOwner visibility
+                issue(number:$number) @include(if:$issue) { #{ISSUE_FIELDS} }
+                pullRequest(number:$number) @skip(if:$issue) { #{PULL_FIELDS} }
               }
             }
           GRAPHQL
@@ -57,7 +75,7 @@ module Legion
                   headRefOid mergedAt mergeCommit { oid }
                   closingIssuesReferences(first:100) { nodes { id number repository { nameWithOwner } } pageInfo { hasNextPage } }
                   commits(last:$depth) { totalCount pageInfo { hasPreviousPage } nodes { commit {
-                    oid statusCheckRollup { contexts(first:100) {
+                    oid message statusCheckRollup { contexts(first:100) {
                       pageInfo { hasNextPage } nodes {
                         __typename
                         ... on CheckRun {
@@ -98,6 +116,7 @@ module Legion
           def initialize(repository:, policy:, **)
             @repository = repository
             @policy = policy
+            @origin = Legion::Extensions::Github::Helpers::TechnicalPolicy.new(repository: repository, policy: policy)
             owner, repo = repository.split('/')
             @variables = { owner: owner, repo: repo }
             @connection = Legion::Extensions::Github::Client.new.connection(owner: owner, repo: repo)
@@ -106,6 +125,11 @@ module Legion
           def page(checkpoint:, **)
             variables = { size: @policy.fetch(:page_size), issues: checkpoint.dig(:issues, :after), pulls: checkpoint.dig(:pulls, :after) }
             query(document: PAGE, variables: variables)
+          end
+
+          def lookup(number:, issue:, **)
+            repository, = query(document: REVISION, variables: { number: number, issue: issue })
+            repository[issue ? 'issue' : 'pullRequest']
           end
 
           def independent_files?(node:, **)
@@ -128,8 +152,11 @@ module Legion
             links = issue_links(references: pull.fetch('closingIssuesReferences'), observed_at: observed_at, &)
             return unless links
 
+            origin = @origin.revision_origin(pull: pull, links: links)
+            return unless origin
+
             history = Legion::Extensions::Github::Helpers::CheckHistory.new(policy: @policy)
-            { closes: links.fetch(:issues).map { |issue| issue.fetch(:number) }, issue_links: links }
+            { closes: links.fetch(:issues).map { |issue| issue.fetch(:number) }, issue_links: links, origin_status: origin }
               .merge(history.evaluate(pull: pull, head: head))
           end
 

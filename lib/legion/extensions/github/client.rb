@@ -2,6 +2,7 @@
 
 require 'legion/extensions/github/helpers/client'
 require 'legion/extensions/github/helpers/cache'
+require 'legion/extensions/github/helpers/technical_origin'
 require 'legion/extensions/github/runners/repositories'
 require 'legion/extensions/github/runners/issues'
 require 'legion/extensions/github/runners/pull_requests'
@@ -64,6 +65,12 @@ module Legion
 
         def connection(**override)
           super(**@opts.merge(override))
+        end
+
+        # Local only. The registered task owns the repository and revision.
+        def recheck_technical_origin(parent_id:, **)
+          result = Legion::Extensions::Github::Helpers::TechnicalOrigin.new.recheck(parent_id: parent_id)
+          result.merge(success: result[:origin_status] == 'screened', parent_id: parent_id)
         end
       end
     end

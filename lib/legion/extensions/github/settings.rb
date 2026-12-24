@@ -5,15 +5,16 @@ module Legion
     module Github
       # Neither the scheduled source nor its installer can opt into observing
       # self-improvement work. This restriction also applies to core repositories.
-      SELF_WORK = /gaia|agentic|mind[-_ ]?growth|synapse|coldstart|lex[-_]tick|lex[-_]extinction|lex[-_]mesh|lex[-_]privatecore|
-                   technical[-_ ]?(?:events|canary)|fleet:|\[(?:codex|copilot|claude)\]|generated\s+by\s+(?:codex|copilot|claude)|
-                   (?<![a-z0-9])(?:trial|canary|autofix|auto[-_ ]?generated|bot[-_ ]?generated)(?![a-z0-9])/ix
+      SELF_WORK = %r{(?<![a-z0-9])(?:gaia|agentic|mind[-_ ]?growth|synapse|coldstart|lex[-_](?:tick|extinction|mesh|privatecore)|
+                   technical[-_ ]?(?:events|canary)|auto[-_ ]?generated|bot[-_ ]?generated)(?![a-z0-9])|
+                   (?:^|\s)fleet:\s*(?:received|implementing|pr-open|escalated|attempt-\d+)\b|^fleet:\s|
+                   \[(?:codex|copilot|claude)\]|^(?:trial|canary|autofix)(?:$|[-_/]|\s+work\b)}ix
 
       def self.default_settings(**)
         {
           technical_events: {
             enabled: false, only: false, interval_seconds: 120, page_size: 8, file_pages: 4, timeout_seconds: 10, check_delay_seconds: 600,
-            history_commits: 12, history_episodes: 8, refresh_every: 4, overlap_policy: 'allow_one_stale',
+            history_commits: 12, history_episodes: 8, refresh_every: 4, overlap_policy: 'allow_one_stale', origin_ttl_seconds: 3600,
             repositories: %w[LegionIO/LegionIO LegionIO/legion-data LegionIO/legion-transport LegionIO/legion-settings LegionIO/legion-llm],
             excluded_authors: [], excluded_changes: []
           }

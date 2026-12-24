@@ -183,13 +183,52 @@ The extension creates no schedules itself.
 | `history_episodes` | 8 | Maximum historical failure sequences to return, from 1 to 100 |
 | `refresh_every` | 4 | During a backlog, reserve every fourth poll for newer revisions. Minimum 2 |
 | `excluded_authors` | `[]` | Additional GitHub logins to omit |
-| `excluded_changes` | `[]` | Additional `owner/repo#number` references to omit, including unmarked local trials |
+| `excluded_changes` | `[]` | Additional `owner/repo#number` references to omit, including unmarked local trials. Repository matching ignores case |
+| `origin_ttl_seconds` | 3600 | Lifetime in seconds of a local recheck for one legacy parent |
 
-The collector excludes bot accounts, generated branches, workflow trials and
-GAIA or agentic work found in titles, descriptions, labels or changed paths.
+The collector excludes bot accounts, generated branches, explicit generator
+declarations and direct GAIA or agentic work in titles, descriptions, labels,
+changed paths or the bounded commit window. It checks cross-issue references
+through the actual closing links. A client name or an ordinary deployment term
+alone does not identify a generated change.
 Only a public title, author login and association, canonical link, identity,
 revision and technical evidence enter the result. Issue text, diffs, comments,
-check logs and credentials stay out of it. Treat the title as an external label.
+commit messages, check logs and credentials stay out of it. Treat the title as an external label.
+
+An event carries `origin_status` and a policy digest. `screened` means the
+collector found no exclusion in the inspected evidence. This cannot establish
+human authorship or identify an unmarked change hidden in ordinary files.
+Use explicit exclusions for known mixed work. Missing or truncated commit
+coverage, incomplete links or an assistant co-author declaration leave origin
+`unverified`. A passing head alone cannot clear this condition.
+
+### Review one older technical event
+
+On a host with the collector enabled, Data connected and the local cache
+available, an operator can check a saved event that predates origin fields.
+Use the completed **collector parent** in the configured tenant.
+
+```ruby
+client = Legion::Extensions::Github::Client.new
+result = client.recheck_technical_origin(parent_id: parent_id)
+result.slice(:success, :origin_status, :origin_reason)
+```
+
+The local client uses the stored repository and number. It queries one
+public issue or PR, reuses the bounded file and check readers and checks
+the original revision. An edited issue, changed head, altered check evidence
+or new exclusion cannot qualify. The client caches only digests, a timestamp
+and the decision. Repeating a current check uses that receipt. The eligibility
+period is one TTL. A second TTL allows an expired receipt to be distinguished
+from a cache miss. No scheduler cursor, task, signal or grade changes.
+
+Ordinary readers use the stored status or a matching local receipt without
+contacting GitHub. A missing, expired, changed or unavailable receipt leaves
+the legacy event unverified. A recheck cannot promote an explicitly
+unverified event. Use Eval 0.3.20 and Synapse 0.4.48 or later for origin-aware
+review. The collector has no runtime dependency on either.
+
+### Technical receipts
 
 The completed task persists `{success: true, repository:, events: [event]}`.
 The event ID combines the repository, kind, number and either the issue

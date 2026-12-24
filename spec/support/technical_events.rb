@@ -81,8 +81,8 @@ module TechnicalEventsFixture
       completedAt: '2025-12-31T23:00:00Z', checkSuite: { commit: { oid: oid }, workflowRun: { event: event, workflow: { id: workflow } } } }.merge(changes)
   end
 
-  def revision(oid:, checks:, more: false, **)
-    { commit: { oid: oid, statusCheckRollup: { contexts: { nodes: checks, pageInfo: { hasNextPage: more } } } } }
+  def revision(oid:, checks:, more: false, message: 'Fix queue ordering', **)
+    { commit: { oid: oid, message: message, statusCheckRollup: { contexts: { nodes: checks, pageInfo: { hasNextPage: more } } } } }
   end
 
   def evidence(checks: [check], more: false, history: [], linked: false, **)

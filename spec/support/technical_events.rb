@@ -30,6 +30,11 @@ module TechnicalEventsFixture
       load File.join(migrations, "#{name}.rb")
       Sequel::Migration.descendants.pop.apply(database, :up)
     end
+    # Exercise the optional execution scope in the host's guarded status writer.
+    database.alter_table(:tasks) do
+      add_column :execution_token, String
+      add_column :attempt_id, Integer
+    end
     Sequel::Migrator.run(database, File.expand_path('../../lib/legion/extensions/github/data/migrations', __dir__))
 
     require 'legion/data/models/extension'
@@ -45,8 +50,9 @@ module TechnicalEventsFixture
                                      status: 'task.queued', tenant_id: tenant)
   end
 
-  def scheduled_task(slot:, schedule: 1, **)
-    new_task(**).update(payload: Legion::JSON.dump({ schedule_id: schedule, occurrence_id: slot }))
+  def scheduled_task(slot:, schedule: 1, overlap_policy: nil, **)
+    payload = { schedule_id: schedule, occurrence_id: slot, overlap_policy: overlap_policy }.compact
+    new_task(**).update(payload: Legion::JSON.dump(payload))
   end
 
   def issue(number: 1, **changes)

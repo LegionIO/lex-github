@@ -174,6 +174,7 @@ The extension creates no schedules itself.
 | Setting under `technical_events` | Default | Effect |
 |---|---|---|
 | `interval_seconds` | 120 | Recommended interval for the scheduler installer |
+| `overlap_policy` | `allow_one_stale` | Let the installer allow one newer poll after a confirmed delivery remains untouched beyond the scheduler's grace period. Use `forbid` to wait for each prior poll |
 | `page_size` | 8 | Number of candidates per stream per poll, from 1 to 100 |
 | `file_pages` | 4 | Maximum pages of 100 paths per PR. Incomplete path lists are excluded |
 | `timeout_seconds` | 10 | Connection and response timeout for each request |
@@ -225,6 +226,12 @@ collector reads the occurrence from the persisted task envelope. Runner
 arguments cannot override it. A retry of the same unfinished task receives
 its original event. A different poll waits for that task to finish, and a
 failure keeps the previous cursor available.
+
+For an interval schedule with `overlap_policy` set to `allow_one_stale`, the
+collector uses the host task helper to mark the original task running before
+calling GitHub. This distinguishes a slow read from an untouched delivery.
+The stored task owns the attempt and tenant. Older and ordinary schedules
+keep their existing lifecycle.
 
 ### Repositories
 - `list_repos`, `get_repo`, `create_repo`, `update_repo`, `delete_repo`, `list_branches`, `list_tags`

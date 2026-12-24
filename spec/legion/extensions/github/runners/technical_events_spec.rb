@@ -58,6 +58,7 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
   it 'uses a disabled feed with exactly the five initial repositories' do
     defaults = Legion::Extensions::Github.default_settings.fetch(:technical_events)
     expect(defaults[:enabled]).to be(false)
+    expect(defaults[:overlap_policy]).to eq('allow_one_stale')
     expect(Legion::Extensions::Github.technical_repositories(policy: defaults)).to eq(
       %w[LegionIO/LegionIO LegionIO/legion-data LegionIO/legion-transport LegionIO/legion-settings LegionIO/legion-llm]
     )
@@ -258,6 +259,51 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
     expect(requests.size).to eq(1)
     expect(collect(source: third)[:events].first[:number]).to eq(2)
     expect(requests.last[:variables][:issues]).to eq('cursor-1')
+  end
+
+  it 'uses only the stored task scope before starting an opted-in read' do
+    source = scheduled_task(slot: 7, overlap_policy: 'allow_one_stale', tenant: 'project')
+    source.update(execution_token: 'current', attempt_id: 3)
+    expect(runner).to receive(:task_update).with(source.id, 'task.running', tenant_id: 'project', execution_token: 'current', attempt_id: 3) do
+      expect(requests).to be_empty
+      source.update(status: 'task.running')
+      true
+    end
+    responses << page(issues: [issue])
+    result = collect(source: source, execution_token: 'untrusted', attempt_id: 1, tenant_id: 'other')
+    expect(result[:events].first[:number]).to eq(1)
+    expect(collect(source: source)).to eq(result)
+    expect(requests.size).to eq(1)
+    expect(feed.first.pending).not_to include('current', 'untrusted', 'execution_token')
+  end
+
+  it 'leaves an unmarked schedule or a standalone task on the normal runner lifecycle' do
+    expect(runner).not_to receive(:task_update)
+    responses << page << page << page
+    [new_task, scheduled_task(slot: 1), scheduled_task(slot: 2, overlap_policy: 'forbid')].each do |row|
+      expect(collect(source: row, overlap_policy: 'allow_one_stale')).to include(reason: :no_changes)
+    end
+  end
+
+  it 'does not make a GitHub request after the host rejects the running transition or the row loses its scope' do
+    source = scheduled_task(slot: 1, overlap_policy: 'allow_one_stale', tenant: 'project')
+    expect(runner).to receive(:task_update).and_return({ changed: false, status: 'task.cancelled' })
+    expect(collect(source: source)).to include(reason: :superseded)
+    expect(runner).to receive(:task_update) do
+      source.update(status: 'task.running', tenant_id: 'different')
+      true
+    end
+    expect(collect(source: source)).to include(reason: :superseded)
+    expect(requests).to be_empty
+    expect(feed.count).to eq(0)
+  end
+
+  it 'propagates unconfirmed updates without recording the occurrence or calling GitHub' do
+    source = scheduled_task(slot: 1, overlap_policy: 'allow_one_stale')
+    expect(runner).to receive(:task_update).and_return(nil)
+    expect { collect(source: source) }.to raise_error(Legion::Extensions::Github::Error, /running task/)
+    expect(requests).to be_empty
+    expect(feed.count).to eq(0)
   end
 
   it 'keeps the scheduled position after idle and manual polls without suppressing an independent schedule' do

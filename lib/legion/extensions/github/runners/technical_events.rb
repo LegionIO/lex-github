@@ -50,19 +50,36 @@ module Legion
             # Use the registered task's envelope, never schedule IDs supplied
             # as runner arguments. A delayed poll cannot consume a later item.
             position = feed.scheduled_occurrence(task: task)
-            previous = checkpoint[:occurrence]
-            if previous && position && previous[:schedule_id] == position[:schedule_id] && previous[:occurrence_id] >= position[:occurrence_id]
-              return { reason: :superseded }
-            end
+            return { reason: :superseded } if superseded?(previous: checkpoint[:occurrence], position: position)
+            return { reason: :superseded } if position&.[](:overlap_policy) == 'allow_one_stale' && !mark_running?(task: task)
 
             source = Legion::Extensions::Github::Helpers::TechnicalChanges.new(repository: repository, policy: policy)
             event, advanced = source.collect(checkpoint: checkpoint)
-            advanced[:occurrence] = position if position
+            advanced[:occurrence] = position.slice(:schedule_id, :occurrence_id) if position
             unless feed.claim(checkpoint: checkpoint, advanced: advanced, event: event, task_id: task[:id])
               _, matching = model.where(scope).first.checkpoint_for(task_id: task[:id])
               return { event: matching, reason: :superseded }
             end
             { event: event, reason: :no_changes }
+          end
+
+          def superseded?(previous:, position:, **)
+            previous && position && previous[:schedule_id] == position[:schedule_id] && previous[:occurrence_id] >= position[:occurrence_id]
+          end
+
+          # Only the opt-in schedule distinguishes an untouched queued delivery
+          # from a slow read. Use the saved execution scope and verify the
+          # durable state before starting network I/O.
+          def mark_running?(task:, **)
+            scope = task.values.slice(:execution_token, :attempt_id, :tenant_id)
+            result = task_update(task.id, 'task.running', **scope)
+            if result == true
+              Legion::Data::Model::Task.where(id: task.id, function_id: task[:function_id], status: 'task.running', cancelled_at: nil, **scope).any?
+            elsif result.is_a?(Hash) && result[:changed] == false
+              false
+            else
+              raise Legion::Extensions::Github::Error, 'GitHub collection could not confirm the running task'
+            end
           end
 
           def source_task(task_id:, repository:, **)

@@ -36,7 +36,7 @@ module Legion
             # An older receipt can still prove its scheduled position through
             # the completed task even when the checkpoint lacks this field.
             position = scheduled_occurrence(task: task)
-            checkpoint[:occurrence] = position if position
+            checkpoint[:occurrence] = position.slice(:schedule_id, :occurrence_id) if position
             [checkpoint, nil]
           end
 
@@ -51,7 +51,7 @@ module Legion
               raise ArgumentError, 'scheduled GitHub collection requires positive schedule and occurrence IDs'
             end
 
-            ids
+            ids.merge(payload.slice(:overlap_policy))
           end
 
           # Optimistic claim after GitHub responds. No Data connection or

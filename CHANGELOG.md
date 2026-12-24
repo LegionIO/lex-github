@@ -6,6 +6,7 @@
 
 ### Fixed
 - Ignore older deliveries from the same schedule once a later collection has persisted its receipt or an idle scan has saved its cursor. A retry of the pending task returns its own event. Failed collection leaves the previous cursor available.
+- Confirm the running state before network access for schedules that allow one stale delivery. Only the execution scope stored on the source task can authorize this transition.
 
 ## [0.3.10] - 2026-12-24
 

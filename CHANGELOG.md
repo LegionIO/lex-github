@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.14] - 2026-12-26
+
+### Added
+- Route absorbed GitHub issues to the Factory task chain when `fleet.work_item.engine` is `factory`; the default Assessor route remains unchanged.
+
 ## [Unreleased]
 
 ## [0.3.13] - 2026-12-24

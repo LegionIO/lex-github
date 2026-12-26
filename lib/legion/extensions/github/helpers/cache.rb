@@ -74,7 +74,7 @@ module Legion
             nil
           end
 
-          def local_cache_set(_key, _value, ttl: nil) # rubocop:disable Lint/UnusedMethodArgument
+          def local_cache_set(_key, _value, **)
             nil
           end
 

@@ -5,7 +5,7 @@ module Legion
     module Github
       module App
         module Actor
-          class TokenRefresh < Legion::Extensions::Actors::Every # rubocop:disable Legion/Extension/SelfContainedActorRunnerClass,Legion/Extension/EveryActorRequiresTime
+          class TokenRefresh < Legion::Extensions::Actors::Every # rubocop:disable Legion/Extension/SelfContainedActorRunnerClass
             def use_runner?    = false
             def check_subtask? = false
             def generate_task? = false
@@ -14,13 +14,12 @@ module Legion
               45 * 60
             end
 
-            # rubocop:disable Legion/Extension/ActorEnabledSideEffects
+            # rubocop:disable-next Legion/Extension/ActorEnabledSideEffects
             def enabled?
               defined?(Legion::Extensions::Github::Helpers::TokenCache)
             rescue StandardError => _e
               false
             end
-            # rubocop:enable Legion/Extension/ActorEnabledSideEffects
 
             def manual
               log.info('App::Actor::TokenRefresh: refreshing installation token')

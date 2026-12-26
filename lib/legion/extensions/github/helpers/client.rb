@@ -21,7 +21,7 @@ module Legion
             resolve_gh_cli resolve_env
           ].freeze
 
-          def connection(owner: nil, repo: nil, api_url: 'https://api.github.com', token: nil, **_opts)
+          def connection(owner: nil, repo: nil, api_url: 'https://api.github.com', token: nil, **)
             resolved = token ? { token: token } : resolve_credential(owner: owner, repo: repo)
             resolved_token = resolved&.dig(:token)
             @current_credential = resolved
@@ -69,14 +69,14 @@ module Legion
             CREDENTIAL_RESOLVERS.size
           end
 
-          def on_rate_limit(remaining:, reset_at:, status:, url:, **) # rubocop:disable Lint/UnusedMethodArgument
+          def on_rate_limit(reset_at:, **)
             fingerprint = @current_credential&.dig(:metadata, :credential_fingerprint)
             return unless fingerprint
 
             mark_rate_limited(fingerprint: fingerprint, reset_at: reset_at)
           end
 
-          def on_scope_denied(status:, url:, path:, **) # rubocop:disable Lint/UnusedMethodArgument
+          def on_scope_denied(path:, **)
             fingerprint = @current_credential&.dig(:metadata, :credential_fingerprint)
             owner, repo = extract_owner_repo(path)
             return unless fingerprint && owner
@@ -84,7 +84,7 @@ module Legion
             register_scope(fingerprint: fingerprint, owner: owner, repo: repo, status: :denied)
           end
 
-          def on_scope_authorized(status:, url:, path:, **) # rubocop:disable Lint/UnusedMethodArgument
+          def on_scope_authorized(path:, **)
             fingerprint = @current_credential&.dig(:metadata, :credential_fingerprint)
             owner, repo = extract_owner_repo(path)
             return unless fingerprint && owner

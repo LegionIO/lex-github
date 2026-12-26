@@ -13,7 +13,7 @@ module Legion
         # Filters: bot events, already-claimed issues (fleet labels), ignored
         # actions (closed, transferred, etc.).
         #
-        # Publishes normalized work items to the assessor queue via task chain.
+        # Publishes normalized work items to the configured task-chain entry.
         module Issues
           extend self
           extend Helpers
@@ -46,8 +46,8 @@ module Legion
             cache_set(cache_key, json_dump(payload), ttl: CACHE_TTL)
             work_item[:raw_payload_ref] = cache_key
 
-            # Publish to assessor via transport
-            publish_result = publish_to_assessor(work_item)
+            # Publish to the configured pipeline via transport
+            publish_result = publish_next(work_item)
 
             # Propagate publish failures — do not swallow
             return publish_result if publish_result.is_a?(Hash) && publish_result[:absorbed] == false
@@ -150,35 +150,59 @@ module Legion
             { drain_enabled: true, max_drain_rounds: 3, summarize_after: 2 }
           end
 
-          # Publish the normalized work item to the assessor's queue.
+          # Publish the normalized work item to the next pipeline hop.
           # Uses Legion::Transport::Messages::Task.
           #
           # generate_task_id returns a Hash { success:, task_id:, ... } — extract task_id.
-          # function: must be a String ('assess'), never a Symbol.
+          # function and routing_key are Strings, never Symbols.
           # Do NOT pass exchange: as String (broken until WS-00F lands).
           #
           # Propagates failures — returns { absorbed: false, reason: :publish_failed, ... }
-          def publish_to_assessor(work_item)
+          def publish_next(work_item)
             # Transport unavailable = lite mode / test environment. Not a publish failure; skip silently.
             return unless transport_connected? && defined?(Legion::Runner)
 
+            runner_class, function, routing_key = target_route
             result = Legion::Runner::Status.generate_task_id(
-              runner_class: 'Legion::Extensions::Assessor::Runners::Assessor',
-              function:     'assess'
+              runner_class: runner_class,
+              function:     function
             )
             task_id = result&.dig(:task_id)
             raise 'Fleet: cannot create task record (is legion-data connected?)' if task_id.nil?
 
             Legion::Transport::Messages::Task.new(
               work_item:   work_item,
-              function:    'assess',
+              function:    function,
               task_id:     task_id,
               master_id:   task_id,
-              routing_key: 'lex.assessor.runners.assessor.assess'
+              routing_key: routing_key
             ).publish
           rescue StandardError => e
             log.warn("Absorber publish failed: #{e.message}")
             { absorbed: false, reason: :publish_failed, message: e.message }
+          end
+
+          def target_route
+            if factory_engine?
+              return [
+                'Legion::Extensions::Factory::Runners::Factory',
+                'run_pipeline',
+                'lex.factory.runners.factory.run_pipeline'
+              ]
+            end
+
+            [
+              'Legion::Extensions::Assessor::Runners::Assessor',
+              'assess',
+              'lex.assessor.runners.assessor.assess'
+            ]
+          end
+
+          def factory_engine?
+            Legion::Settings.dig(:fleet, :work_item, :engine).to_s == 'factory'
+          rescue StandardError => e
+            log.warn("Unable to resolve factory engine setting: #{e.message}")
+            false
           end
 
           # Direct delegators to Legion::Cache and Legion::JSON.

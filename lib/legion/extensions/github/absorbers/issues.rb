@@ -165,7 +165,8 @@ module Legion
             runner_class, function, routing_key = target_route
             result = Legion::Runner::Status.generate_task_id(
               runner_class: runner_class,
-              function:     function
+              function:     function,
+              payload:      work_item
             )
             task_id = result&.dig(:task_id)
             raise 'Fleet: cannot create task record (is legion-data connected?)' if task_id.nil?
@@ -175,7 +176,8 @@ module Legion
               function:    function,
               task_id:     task_id,
               master_id:   task_id,
-              routing_key: routing_key
+              routing_key: routing_key,
+              exchange:    'lex.factory'
             ).publish
           rescue StandardError => e
             log.warn("Absorber publish failed: #{e.message}")

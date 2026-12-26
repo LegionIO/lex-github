@@ -44,13 +44,15 @@ RSpec.describe Legion::Extensions::Github::Absorbers::Issues do
 
   it 'creates a task and publishes it to the factory pipeline route' do
     expect(Legion::Runner::Status).to receive(:generate_task_id).with(
-      runner_class: 'Legion::Extensions::Factory::Runners::Factory', function: 'run_pipeline'
+      runner_class: 'Legion::Extensions::Factory::Runners::Factory', function: 'run_pipeline',
+      payload: hash_including(source: 'github', title: 'Fix sandbox timeout')
     )
     expect(Legion::Transport::Messages::Task).to receive(:new).with(
       hash_including(
         work_item: hash_including(source: 'github', title: 'Fix sandbox timeout'),
         function: 'run_pipeline', task_id: 99, master_id: 99,
-        routing_key: 'lex.factory.runners.factory.run_pipeline'
+        routing_key: 'lex.factory.runners.factory.run_pipeline',
+        exchange: 'lex.factory'
       )
     ).and_return(task_message)
     expect(task_message).to receive(:publish)

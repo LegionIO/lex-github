@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.15] - 2026-12-27
+
+### Fixed
+- Derive exchange from `target_route` instead of hardcoding `lex.factory` in `publish_next`; the default Assessor route no longer sends to the Factory exchange.
+
 ## [0.3.14] - 2026-12-26
 
 ### Added

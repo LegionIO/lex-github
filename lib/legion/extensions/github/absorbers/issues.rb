@@ -155,14 +155,14 @@ module Legion
           #
           # generate_task_id returns a Hash { success:, task_id:, ... } — extract task_id.
           # function and routing_key are Strings, never Symbols.
-          # Do NOT pass exchange: as String (broken until WS-00F lands).
+          # exchange is non-nil only for explicitly routed pipelines (e.g. Factory).
           #
           # Propagates failures — returns { absorbed: false, reason: :publish_failed, ... }
           def publish_next(work_item)
             # Transport unavailable = lite mode / test environment. Not a publish failure; skip silently.
             return unless transport_connected? && defined?(Legion::Runner)
 
-            runner_class, function, routing_key = target_route
+            runner_class, function, routing_key, exchange = target_route
             result = Legion::Runner::Status.generate_task_id(
               runner_class: runner_class,
               function:     function,
@@ -171,14 +171,16 @@ module Legion
             task_id = result&.dig(:task_id)
             raise 'Fleet: cannot create task record (is legion-data connected?)' if task_id.nil?
 
-            Legion::Transport::Messages::Task.new(
+            task_opts = {
               work_item:   work_item,
               function:    function,
               task_id:     task_id,
               master_id:   task_id,
-              routing_key: routing_key,
-              exchange:    'lex.factory'
-            ).publish
+              routing_key: routing_key
+            }
+            task_opts[:exchange] = exchange if exchange
+
+            Legion::Transport::Messages::Task.new(**task_opts).publish
           rescue StandardError => e
             log.warn("Absorber publish failed: #{e.message}")
             { absorbed: false, reason: :publish_failed, message: e.message }
@@ -189,7 +191,8 @@ module Legion
               return [
                 'Legion::Extensions::Factory::Runners::Factory',
                 'run_pipeline',
-                'lex.factory.runners.factory.run_pipeline'
+                'lex.factory.runners.factory.run_pipeline',
+                'lex.factory'
               ]
             end
 

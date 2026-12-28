@@ -62,4 +62,30 @@ RSpec.describe Legion::Extensions::Github::Absorbers::Issues do
     expect(result[:absorbed]).to be(true)
     expect(result[:work_item_id]).to be_a(String)
   end
+
+  context 'when engine is not factory (default assessor route)' do
+    before do
+      allow(Legion::Settings).to receive(:dig) do |*keys|
+        case keys
+        when %i[transport connected] then true
+        when %i[fleet work_item engine] then 'assessor'
+        end
+      end
+    end
+
+    it 'publishes to the assessor route without an explicit exchange' do
+      captured = nil
+      allow(Legion::Transport::Messages::Task).to receive(:new) do |**opts|
+        captured = opts
+        task_message
+      end
+      expect(task_message).to receive(:publish)
+
+      result = described_class.absorb(payload: payload)
+
+      expect(result[:absorbed]).to be(true)
+      expect(captured).to include(function: 'assess', routing_key: 'lex.assessor.runners.assessor.assess')
+      expect(captured).not_to have_key(:exchange)
+    end
+  end
 end

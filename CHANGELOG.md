@@ -5,6 +5,9 @@
 ### Added
 - Route absorbed GitHub issues to the Factory task chain when `fleet.work_item.engine` is `factory`; the default Assessor route remains unchanged.
 
+### Fixed
+- Publish Factory issue tasks to `lex.factory`, the exchange bound to the Factory queue.
+
 ## [Unreleased]
 
 ## [0.3.13] - 2026-12-24

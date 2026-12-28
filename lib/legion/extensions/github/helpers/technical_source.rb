@@ -20,7 +20,7 @@ module Legion
           GRAPHQL
           PULL_FIELDS = <<~GRAPHQL
             number title body state updatedAt author { __typename login } authorAssociation
-            headRefName headRefOid mergedAt mergeCommit { oid }
+            headRefName headRefOid mergedAt mergeCommit { oid } changedFiles
             labels(first:100) { nodes { name } pageInfo { hasNextPage } }
             files(first:100) { nodes { path } pageInfo { hasNextPage endCursor } }
           GRAPHQL
@@ -60,7 +60,7 @@ module Legion
               repository(owner:$owner, name:$repo) {
                 nameWithOwner visibility
                 pullRequest(number:$number) {
-                  headRefOid mergeCommit { oid }
+                  headRefOid mergeCommit { oid } changedFiles
                   files(first:100, after:$after) { nodes { path } pageInfo { hasNextPage endCursor } }
                 }
               }
@@ -132,18 +132,11 @@ module Legion
             repository[issue ? 'issue' : 'pullRequest']
           end
 
-          def independent_files?(node:, **)
-            files = node.fetch('files')
-            @policy.fetch(:file_pages).times do |index|
-              if index.positive?
-                variables = { number: node.fetch('number'), after: files.fetch('pageInfo').fetch('endCursor') }
-                pull, = revision(document: FILES, variables: variables, head: node.fetch('headRefOid'), merge: node.dig('mergeCommit', 'oid'))
-                files = pull.fetch('files')
-              end
-              return false if files.fetch('nodes').any? { |file| file.fetch('path').match?(Legion::Extensions::Github::SELF_WORK) }
-              return true if files.dig('pageInfo', 'hasNextPage') == false
-            end
-            false
+          def changed_paths(node:, **)
+            count = node['changedFiles']
+            return unless count.is_a?(Integer) && count.between?(1, Legion::Extensions::Github::Helpers::TechnicalPolicy::MAX_CHANGED_PATHS)
+
+            paginate_changed_files(node: node, count: count)
           end
 
           def evidence(number:, head:, merge:, **, &)
@@ -161,6 +154,54 @@ module Legion
           end
 
           private
+
+          def paginate_changed_files(node:, count:)
+            paths = []
+            cursor = nil
+            head = node.fetch('headRefOid')
+            merge = node.dig('mergeCommit', 'oid')
+            page = 0
+
+            while page < @policy.fetch(:file_pages)
+              files = page.zero? ? node['files'] : file_page_at(number: node.fetch('number'), cursor: cursor, head: head, merge: merge, count: count)
+              return unless files
+
+              next_cursor = validated_file_page(files: files, paths: paths, count: count)
+              return @origin.canonical_paths(paths: paths) if next_cursor == :complete
+              return if next_cursor.nil? || next_cursor == cursor
+
+              cursor = next_cursor
+              page += 1
+            end
+            nil
+          end
+
+          def file_page_at(number:, cursor:, head:, merge:, count:)
+            pull, = revision(document: FILES, variables: { number: number, after: cursor }, head: head, merge: merge)
+            pull['files'] if count.eql?(pull['changedFiles'])
+          end
+
+          def validated_file_page(files:, paths:, count:)
+            return unless files.is_a?(Hash) && files['pageInfo'].is_a?(Hash)
+
+            nodes = files['nodes']
+            return unless valid_file_nodes?(nodes: nodes, collected: paths.size, count: count)
+
+            nodes.each { |file| paths << file['path'] }
+            page_cursor(info: files['pageInfo'], collected: paths.size, count: count)
+          end
+
+          def valid_file_nodes?(nodes:, collected:, count:)
+            nodes.is_a?(Array) && nodes.size.between?(1, 100) && nodes.all?(Hash) && collected + nodes.size <= count
+          end
+
+          def page_cursor(info:, collected:, count:)
+            return :complete if info['hasNextPage'] == false && collected == count
+            return unless info['hasNextPage'] == true && collected < count
+
+            cursor = info['endCursor']
+            cursor if cursor.is_a?(String) && !cursor.empty?
+          end
 
           def issue_links(references:, observed_at:, **, &)
             linked = references.fetch('nodes').select { |issue| issue.dig('repository', 'nameWithOwner')&.casecmp?(@repository) }

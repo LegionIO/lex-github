@@ -19,6 +19,10 @@ module Legion
                          (?:legionio|codex|claude|copilot|github[\t ]+copilot)\b|
                         ^[\t ]*\#{1,6}[\t ]+fleet[\t ]+pipeline[\t ]+--[\t ]+draft[\t ]+pr\b/ix
           ASSISTED = /^co-authored-by:[\t ]+(?:copilot|codex|claude[\t ]+(?:code|opus|sonnet|haiku)|claude(?=[\t ]*<))\b/i
+          MAX_CHANGED_PATHS = 400
+          RELATIVE_PATH = %r{\A[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\z}
+          CREDENTIAL_PATH = %r{(?:\A|[._/-])(?:env|git|ssh|netrc|npmrc|pypirc|id_rsa|id_ed25519|credentials?|secrets?|passwords?|
+                             tokens?|api[_-]?keys?|private[_-]?keys?|pem|p12|pfx|key)(?:[._/-]|\z)|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}}ix
 
           def self.validate_limits!(policy:, **)
             size = policy.fetch(:page_size)
@@ -56,6 +60,17 @@ module Legion
             text.match?(GENERATED) || text.gsub(REFERENCE, '').match?(Legion::Extensions::Github::SELF_WORK)
           end
 
+          # Reject the whole list rather than normalizing away an unsafe name
+          # or silently collapsing two observations of the same file.
+          def canonical_paths(paths:, **)
+            return unless paths.is_a?(Array) && paths.size.between?(1, MAX_CHANGED_PATHS)
+            return unless paths.all? { |path| safe_path?(path: path) }
+            return if paths.sum(&:bytesize) > 16_384
+
+            ordered = paths.sort
+            ordered if ordered.each_cons(2).none? { |left, right| left == right }
+          end
+
           # Explicit change numbers are checked on every read. Changing an
           # unrelated number must not revoke a different repository's history.
           def stamp(**)
@@ -86,6 +101,11 @@ module Legion
           end
 
           private
+
+          def safe_path?(path:)
+            path.is_a?(String) && path.bytesize.between?(1, 256) && path.ascii_only? && path.match?(RELATIVE_PATH) &&
+              !path.match?(%r{(?:\A|/)\.{1,2}(?:/|\z)}) && !path.match?(CREDENTIAL_PATH) && !path.match?(Legion::Extensions::Github::SELF_WORK)
+          end
 
           def complete?(messages:)
             messages.any? && messages.all? { |text| text.is_a?(String) && !text.strip.empty? && !text.match?(ASSISTED) }

@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.16] - 2026-12-27
+
+### Added
+- Carry bounded, complete repository-relative change paths in screened merged-change events, bound to the observed revision. Incomplete or unsafe file lists cannot become operation evidence.
+
 ## [0.3.15] - 2026-12-27
 
 ### Fixed

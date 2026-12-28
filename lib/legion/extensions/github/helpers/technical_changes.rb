@@ -48,9 +48,11 @@ module Legion
             return 'changed_revision' unless node && node['number'] == record[:number]
             return 'changed_revision' unless recorded_revision?(node: node, record: record, issue: issue)
             return 'excluded' unless eligible?(node: node, kind: kind)
-            return 'excluded' unless issue || @source.independent_files?(node: node)
 
-            reviewed = event(node: node, kind: kind, occurred_at: record[:occurred_at])
+            paths = @source.changed_paths(node: node) unless issue
+            return 'excluded' unless issue || paths
+
+            reviewed = event(node: node, kind: kind, occurred_at: record[:occurred_at], changed_paths: paths)
             return 'excluded' unless reviewed
             return 'incomplete' unless reviewed[:origin_status] == 'screened'
             return 'changed_evidence' unless unchanged?(reviewed: reviewed, record: record)
@@ -71,6 +73,7 @@ module Legion
             fields = %i[source repository number kind state author title source_id revision event_id occurred_at head_sha checks closes]
             return false unless reviewed.values_at(*fields) == record.values_at(*fields)
             return false if record.key?(:check_history) && record[:check_history] != reviewed[:check_history]
+            return false if record.key?(:changed_paths) && record[:changed_paths] != reviewed[:changed_paths]
             return true unless record.key?(:issue_links)
 
             record[:issue_links].is_a?(Hash) && reviewed[:issue_links].is_a?(Hash) &&
@@ -118,7 +121,8 @@ module Legion
               next unless (since...before).cover?(time)
               next unless eligible?(node: node, kind: kind)
 
-              if kind == :pulls && !@source.independent_files?(node: node)
+              paths = @source.changed_paths(node: node) if kind == :pulls
+              if kind == :pulls && !paths
                 # One multi-page review per task. Leave the next PR for a
                 # fresh task, even when the file check rejected this one.
                 return [nil, position] if node.dig('files', 'pageInfo', 'hasNextPage')
@@ -126,7 +130,7 @@ module Legion
                 next
               end
 
-              return [event(node: node, kind: kind, occurred_at: time), position]
+              return [event(node: node, kind: kind, occurred_at: time, changed_paths: paths), position]
             end
             [nil, position]
           end
@@ -135,7 +139,7 @@ module Legion
             return false unless node.fetch('state') == (kind == :pulls ? 'MERGED' : 'OPEN')
             return false unless independent?(node: node)
             return true if kind == :issues
-            return false unless node['files'] && node.dig('mergeCommit', 'oid')
+            return false unless node['files'].is_a?(Hash) && node['files']['pageInfo'].is_a?(Hash) && node.dig('mergeCommit', 'oid')
 
             branch = node.fetch('headRefName')
             !branch.match?(%r{\A(?:claude|codex|dependabot|renovate|copilot|fleet)/}i) && !branch.match?(Legion::Extensions::Github::SELF_WORK)
@@ -160,7 +164,7 @@ module Legion
             !@origin.excluded_author?(login: login)
           end
 
-          def event(node:, kind:, occurred_at:, **)
+          def event(node:, kind:, occurred_at:, changed_paths:, **)
             issue = kind == :issues
             number = node.fetch('number')
             source_id = "github:#{@repository}:#{issue ? 'issue' : 'pull'}:#{number}"
@@ -186,6 +190,7 @@ module Legion
             return unless evidence
 
             evidence[:origin_status] = 'unverified' if assisted || result[:origin_status] != 'screened'
+            evidence[:changed_paths] = changed_paths if evidence[:origin_status] == 'screened'
             result.merge(head_sha: head).merge(evidence)
           end
         end

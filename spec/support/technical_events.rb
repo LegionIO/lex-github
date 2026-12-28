@@ -64,7 +64,7 @@ module TechnicalEventsFixture
 
   def pull(number: 2, **changes)
     issue(number: number, state: 'MERGED', mergedAt: '2026-01-01T00:00:00Z', mergeCommit: { oid: merge_sha },
-          headRefName: 'fix/queue', headRefOid: head_sha,
+          headRefName: 'fix/queue', headRefOid: head_sha, changedFiles: 1,
           files: { nodes: [{ path: 'lib/queue.rb' }], pageInfo: { hasNextPage: false } }).merge(changes)
   end
 

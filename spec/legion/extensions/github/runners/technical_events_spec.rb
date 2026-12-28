@@ -123,12 +123,50 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
   end
 
   it 'checks every changed path at the same head before accepting a large merge' do
-    first = pull(files: { nodes: [{ path: 'lib/normal.rb' }], pageInfo: { hasNextPage: true, endCursor: 'file-100' } })
-    second = pull(files: { nodes: [{ path: 'lib/final.rb' }], pageInfo: { hasNextPage: false } })
+    first = pull(changedFiles: 2, files: { nodes: [{ path: 'lib/normal.rb' }], pageInfo: { hasNextPage: true, endCursor: 'file-100' } })
+    second = pull(changedFiles: 2, files: { nodes: [{ path: 'lib/final.rb' }], pageInfo: { hasNextPage: false } })
     responses << page(pulls: [first]) << { pullRequest: second } << evidence
     expect(collect[:events].first[:revision]).to eq(merge_sha)
     expect(requests[1][:query]).to start_with('query Paths')
     expect(requests[1][:variables][:after]).to eq('file-100')
+  end
+
+  it 'retains bounded canonical changed paths only for a fully screened merged pull request' do
+    responses << page(pulls: [pull]) << evidence
+    change = collect.fetch(:events).fetch(0)
+    expect(change).to include(origin_status: 'screened', changed_paths: ['lib/queue.rb'])
+
+    multi = pull(number: 3, changedFiles: 2,
+                 files: { nodes: [{ path: 'spec/test_spec.rb' }], pageInfo: { hasNextPage: true, endCursor: 'page-1' } })
+    tail = pull(number: 3, changedFiles: 2,
+                files: { nodes: [{ path: 'lib/main.rb' }], pageInfo: { hasNextPage: false } })
+    responses << page(pulls: [multi]) << { pullRequest: tail } << evidence
+    result = collect(source: new_task(tenant: 'sorted'))
+    expect(result[:events].first[:changed_paths]).to eq(%w[lib/main.rb spec/test_spec.rb])
+
+    truncated = evidence
+    truncated[:pullRequest][:commits][:totalCount] = 15
+    responses << page(pulls: [pull]) << truncated
+    unverified = collect(source: new_task(tenant: 'unverified'))[:events].first
+    expect(unverified).to include(origin_status: 'unverified')
+    expect(unverified).not_to have_key(:changed_paths)
+  end
+
+  it 'fails closed on unsafe, duplicate, truncated or absent changed paths without exposing a partial list' do
+    unsafe = [
+      pull(number: 3, files: { nodes: [{ path: '.env' }], pageInfo: { hasNextPage: false } }),
+      pull(number: 4, files: { nodes: [{ path: 'config/secrets.yml' }], pageInfo: { hasNextPage: false } }),
+      pull(number: 5, files: { nodes: [{ path: 'keys/.ssh/id_rsa' }], pageInfo: { hasNextPage: false } }),
+      pull(number: 6, files: { nodes: [{ path: 'lib/gaia_check.rb' }], pageInfo: { hasNextPage: false } }),
+      pull(number: 7, changedFiles: 2, files: { nodes: [{ path: 'lib/ok.rb' }], pageInfo: { hasNextPage: false } }),
+      pull(number: 8, changedFiles: 0, files: { nodes: [], pageInfo: { hasNextPage: false } }),
+      pull(number: 9, changedFiles: 2, files: { nodes: [{ path: 'lib/a.rb' }, { path: 'lib/a.rb' }], pageInfo: { hasNextPage: false } })
+    ]
+    unsafe.each do |item|
+      responses << page(pulls: [item])
+      expect(collect(source: new_task(tenant: "unsafe-#{item[:number]}"))[:events]).to be_empty
+    end
+    expect(requests.size).to eq(unsafe.size)
   end
 
   it 'does not fetch details for foreign links or score a merge that closes a self-generated issue' do
@@ -177,8 +215,8 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
   end
 
   it 'rejects a self-reference on a later page or an unverified tail without exceeding the request budget' do
-    first = pull(files: { nodes: [{ path: 'lib/normal.rb' }], pageInfo: { hasNextPage: true, endCursor: 'file-100' } })
-    second = pull(files: { nodes: [{ path: 'lib/agentic/late.rb' }], pageInfo: { hasNextPage: false } })
+    first = pull(changedFiles: 2, files: { nodes: [{ path: 'lib/normal.rb' }], pageInfo: { hasNextPage: true, endCursor: 'file-100' } })
+    second = pull(changedFiles: 2, files: { nodes: [{ path: 'lib/agentic/late.rb' }], pageInfo: { hasNextPage: false } })
     responses << page(pulls: [first, pull(number: 3)]) << { pullRequest: second }
     expect(collect).to include(status: 'task.skipped')
     policy[:file_pages] = 1
@@ -349,6 +387,21 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
       expect(read_origin(event)).to include(origin_status: 'screened')
       expect(reader.read(event: event, parent_id: task.id + 1, tenant_id: nil)).to include(origin_reason: 'missing')
       expect(requests.map { |q| q[:query].split[1].split('(').first }).to eq(%w[Origin Evidence])
+    end
+
+    it 'rechecks a historical pull request without changed_paths' do
+      responses << page(pulls: [pull]) << evidence
+      payload = collect
+      event = payload[:events].first
+      event.delete(:origin_status)
+      event.delete(:origin_policy)
+      event.delete(:changed_paths)
+      task.update(status: 'task.completed', results: Legion::JSON.dump(payload))
+      requests.clear
+
+      responses << { pullRequest: pull } << evidence
+      expect(client.recheck_technical_origin(parent_id: task.id)).to include(origin_status: 'screened')
+      expect(read_origin(event)).to include(origin_status: 'screened', origin_reason: 'rechecked')
     end
 
     it 'never upgrades a generated pull, changed head or missing task' do

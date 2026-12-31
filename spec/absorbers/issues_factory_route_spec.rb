@@ -63,6 +63,25 @@ RSpec.describe Legion::Extensions::Github::Absorbers::Issues do
     expect(result[:work_item_id]).to be_a(String)
   end
 
+  it 'does not claim absorption for rejected or unconfirmed publications' do
+    %i[failed unknown].each do |status|
+      allow(task_message).to receive(:publish).and_return(accepted: false, status: status, error: 'unconfirmed delivery')
+      expect(described_class.absorb(payload: payload)).to include(
+        absorbed: false, reason: :publish_failed, publication_status: status, message: 'unconfirmed delivery'
+      )
+    end
+  end
+
+  it 'reports runtime publication errors through the native handler' do
+    allow(task_message).to receive(:publish).and_raise(IOError, 'transport offline')
+    expect(described_class.absorb(payload: payload)).to include(absorbed: false, reason: :publish_failed, message: 'transport offline')
+  end
+
+  it 'propagates publication programming errors' do
+    allow(task_message).to receive(:publish).and_raise(ArgumentError, 'invalid envelope')
+    expect { described_class.absorb(payload: payload) }.to raise_error(ArgumentError, 'invalid envelope')
+  end
+
   context 'when engine is not factory (default assessor route)' do
     before do
       allow(Legion::Settings).to receive(:dig) do |*keys|

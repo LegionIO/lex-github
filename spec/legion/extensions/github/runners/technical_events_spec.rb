@@ -39,11 +39,11 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
     end
     connection = Faraday.new(url: 'https://api.github.com') do |http|
       http.request :json
-      http.response :json
+      http.response :json, parser_options: { decoder: Legion::JSON }
       http.adapter :test, stubs
     end
     tracked = satisfy { |name| policy[:repositories].include?("LegionIO/#{name}") }
-    allow(client).to receive(:connection).with(owner: 'LegionIO', repo: tracked).and_return(connection)
+    allow(client).to receive(:connection).with(owner: 'LegionIO', repo: tracked, json_decoder: Legion::JSON).and_return(connection)
   end
 
   def collect(source: task, **extra)

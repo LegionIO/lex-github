@@ -21,7 +21,7 @@ module Legion
             resolve_gh_cli resolve_env
           ].freeze
 
-          def connection(owner: nil, repo: nil, api_url: 'https://api.github.com', token: nil, **)
+          def connection(owner: nil, repo: nil, api_url: 'https://api.github.com', token: nil, json_decoder: nil, **)
             resolved = token ? { token: token } : resolve_credential(owner: owner, repo: repo)
             resolved_token = resolved&.dig(:token)
             @current_credential = resolved
@@ -30,7 +30,7 @@ module Legion
             Faraday.new(url: api_url) do |conn|
               conn.use :github_credential_fallback, resolver: self
               conn.request :json
-              conn.response :json, content_type: /\bjson$/
+              conn.response :json, content_type: /\bjson$/, parser_options: json_decoder && { decoder: json_decoder }
               conn.response :github_rate_limit, handler: self
               conn.response :github_scope_probe, handler: self
               conn.headers['Accept'] = 'application/vnd.github+json'

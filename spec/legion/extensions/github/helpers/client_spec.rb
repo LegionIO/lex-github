@@ -15,6 +15,19 @@ RSpec.describe Legion::Extensions::Github::Helpers::Client do
       expect(conn.headers['Authorization']).to eq('Bearer ghp_explicit')
     end
 
+    it 'uses the selected decoder without changing ordinary client response keys' do
+      [[nil, { 'nested' => { 'value' => 1 } }], [Legion::JSON, { nested: { value: 1 } }]].each do |decoder, expected|
+        conn = helper.connection(token: 'test-token', json_decoder: decoder)
+        conn.adapter :test do |stubs|
+          stubs.post('/graphql') do |request|
+            expect(Legion::JSON.load(request.body)).to eq(query: 'example')
+            [200, { 'Content-Type' => 'application/json' }, '{"nested":{"value":1}}']
+          end
+        end
+        expect(conn.post('/graphql', Legion::JSON.dump({ query: 'example' })).body).to eq(expected)
+      end
+    end
+
     it 'returns a connection without auth when no token is provided and no sources available' do
       allow(helper).to receive(:resolve_credential).and_return(nil)
       conn = helper.connection

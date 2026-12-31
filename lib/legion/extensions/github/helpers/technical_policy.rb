@@ -79,22 +79,22 @@ module Legion
           end
 
           def origin(node:, **)
-            status = node.fetch('body').match?(ASSISTED) ? 'unverified' : 'screened'
+            status = node.fetch(:body).match?(ASSISTED) ? 'unverified' : 'screened'
             { origin_status: status, origin_policy: stamp }
           end
 
           # Inspect only the commits returned by the existing evidence query.
           # A truncated range can establish a factual head result, never origin.
           def revision_origin(pull:, links:, **)
-            commits = pull.fetch('commits')
-            nodes = commits.fetch('nodes')
-            messages = nodes.map { |row| row.dig('commit', 'message') }
+            commits = pull.fetch(:commits)
+            nodes = commits.fetch(:nodes)
+            messages = nodes.map { |row| row.dig(:commit, :message) }
             return if messages.any? { |text| text.is_a?(String) && self_work?(text: text) }
-            return 'unverified' unless links[:truncated] == false && commits.dig('pageInfo', 'hasPreviousPage') == false
-            return 'unverified' unless nodes.size == commits.fetch('totalCount') && complete?(messages: messages)
+            return 'unverified' unless links[:truncated] == false && commits.dig(:pageInfo, :hasPreviousPage) == false
+            return 'unverified' unless nodes.size == commits.fetch(:totalCount) && complete?(messages: messages)
 
-            ids = nodes.map { |row| row.dig('commit', 'oid') }
-            return 'unverified' unless ids.last == pull.fetch('headRefOid') && ids.uniq.size == ids.size
+            ids = nodes.map { |row| row.dig(:commit, :oid) }
+            return 'unverified' unless ids.last == pull.fetch(:headRefOid) && ids.uniq.size == ids.size
             return 'unverified' unless ids.all? { |id| id.is_a?(String) && id.match?(/\A[0-9a-f]{40}\z/) }
 
             'screened'

@@ -19,7 +19,7 @@ RSpec.describe Legion::Extensions::Github::Helpers::CheckHistory do
 
   def evaluate(**)
     pull = evidence(**).fetch(:pullRequest)
-    described_class.new(policy: policy).evaluate(pull: Legion::JSON.load(Legion::JSON.dump(pull), symbolize_keys: false), head: head_sha)
+    described_class.new(policy: policy).evaluate(pull: Legion::JSON.load(Legion::JSON.dump(pull)), head: head_sha)
   end
 
   it 'keeps the final grade separate from earlier consecutive failures and an observed recovery' do
@@ -69,7 +69,7 @@ RSpec.describe Legion::Extensions::Github::Helpers::CheckHistory do
   it 'marks an older unobserved prefix without mutating the supplied commits' do
     pull = evidence(history: [failed]).fetch(:pullRequest)
     pull[:commits].merge!(totalCount: 40, pageInfo: { hasPreviousPage: true })
-    input = Legion::JSON.load(Legion::JSON.dump(pull), symbolize_keys: false)
+    input = Legion::JSON.load(Legion::JSON.dump(pull))
     before = Legion::JSON.dump(input)
     result = described_class.new(policy: policy).evaluate(pull: input, head: head_sha)
     expect(result[:check_history]).to include(truncated: true, total: 40, examined: 2)

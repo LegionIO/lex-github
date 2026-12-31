@@ -15,19 +15,19 @@ module Legion
           end
 
           def evaluate(pull:, head:, **)
-            commits = pull.fetch('commits')
-            nodes = commits.fetch('nodes')
-            @merged_at = pull.fetch('mergedAt')
-            @truncated = commits.dig('pageInfo', 'hasPreviousPage') != false || nodes.size < commits.fetch('totalCount')
-            current = nodes.dig(-1, 'commit', 'oid') == head
+            commits = pull.fetch(:commits)
+            nodes = commits.fetch(:nodes)
+            @merged_at = pull.fetch(:mergedAt)
+            @truncated = commits.dig(:pageInfo, :hasPreviousPage) != false || nodes.size < commits.fetch(:totalCount)
+            current = nodes.dig(-1, :commit, :oid) == head
             @incomplete = !current
             @open = {}
             @episodes = []
             seen = {}
             latest = nil
             nodes.each do |node|
-              commit = node.fetch('commit')
-              sha = commit.fetch('oid')
+              commit = node.fetch(:commit)
+              sha = commit.fetch(:oid)
               latest = seen.key?(sha) ? nil : eligible_checks(commit: commit)
               seen[sha] = true
               observe(runs: latest, sha: sha)
@@ -35,7 +35,7 @@ module Legion
             episodes = @episodes.sort_by do |episode|
               [episode[:failures].size, episode[:failures].last[:completed_at], episode[:workflow_id], episode[:check_name]]
             end.reverse.first(@limit)
-            history = { total: commits.fetch('totalCount'), examined: nodes.size, truncated: @truncated || @episodes.size > @limit,
+            history = { total: commits.fetch(:totalCount), examined: nodes.size, truncated: @truncated || @episodes.size > @limit,
                         incomplete: @incomplete, episodes: episodes }
             { check_history: history, checks: current ? check_totals(runs: latest) : nil }.compact
           end
@@ -43,11 +43,11 @@ module Legion
           private
 
           def check_totals(runs:, **)
-            return unless runs&.all? { |run| run['status'] == 'COMPLETED' && run['conclusion'] }
+            return unless runs&.all? { |run| run[:status] == 'COMPLETED' && run[:conclusion] }
 
             counts = { passed: 0, failed: 0, pending: 0, skipped: 0 }
             runs.each do |run|
-              case run.fetch('conclusion')
+              case run.fetch(:conclusion)
               when 'SUCCESS' then counts[:passed] += 1
               when 'FAILURE', 'TIMED_OUT' then counts[:failed] += 1
               when 'SKIPPED', 'NEUTRAL' then counts[:skipped] += 1
@@ -58,19 +58,19 @@ module Legion
           end
 
           def eligible_checks(commit:, **)
-            data = commit.dig('statusCheckRollup', 'contexts')
+            data = commit.dig(:statusCheckRollup, :contexts)
             return unless data
 
-            if data.dig('pageInfo', 'hasNextPage') != false
+            if data.dig(:pageInfo, :hasNextPage) != false
               @truncated = true
               return
             end
-            required = data.fetch('nodes').select { |check| check.fetch('isRequired') == true }
-            return unless required.all? { |check| check['__typename'] == 'CheckRun' && check.dig('checkSuite', 'commit', 'oid') == commit['oid'] }
-            return unless required.all? { |run| run.dig('checkSuite', 'workflowRun', 'event') }
+            required = data.fetch(:nodes).select { |check| check.fetch(:isRequired) == true }
+            return unless required.all? { |check| check[:__typename] == 'CheckRun' && check.dig(:checkSuite, :commit, :oid) == commit[:oid] }
+            return unless required.all? { |run| run.dig(:checkSuite, :workflowRun, :event) }
 
-            runs = required.select { |run| run.dig('checkSuite', 'workflowRun', 'event') == 'pull_request' }
-            return if runs.empty? || runs.uniq { |run| run.fetch('name') }.size != runs.size
+            runs = required.select { |run| run.dig(:checkSuite, :workflowRun, :event) == 'pull_request' }
+            return if runs.empty? || runs.uniq { |run| run.fetch(:name) }.size != runs.size
 
             runs
           end
@@ -81,17 +81,17 @@ module Legion
             @incomplete = true unless runs
             observed = {}
             Array(runs).each do |run|
-              workflow = run.dig('checkSuite', 'workflowRun', 'workflow', 'id')
-              name = run.fetch('name')
-              time = run['completedAt']
-              unless identifier?(value: workflow) && identifier?(value: name) && time && time <= @merged_at && run['status'] == 'COMPLETED'
+              workflow = run.dig(:checkSuite, :workflowRun, :workflow, :id)
+              name = run.fetch(:name)
+              time = run[:completedAt]
+              unless identifier?(value: workflow) && identifier?(value: name) && time && time <= @merged_at && run[:status] == 'COMPLETED'
                 @incomplete = true
                 next
               end
 
               key = [workflow, name]
               observed[key] = true
-              record(key: key, sha: sha, at: time, conclusion: run['conclusion'])
+              record(key: key, sha: sha, at: time, conclusion: run[:conclusion])
             end
             (@open.keys - observed.keys).each do |key|
               @incomplete = true

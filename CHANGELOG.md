@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.17] - 2026-12-31
+
+### Fixed
+- Forward repository-response callback metadata as keywords, preserving the existing credential and scope decisions.
+- Keep the technical collector on native symbol-keyed Legion JSON while preserving ordinary client response shapes.
+- Report rejected or unconfirmed issue-task publications without claiming successful absorption, and retain native exception reporting.
+
 ## [0.3.16] - 2026-12-27
 
 ### Added

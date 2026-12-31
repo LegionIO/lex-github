@@ -124,7 +124,9 @@ client.verify_signature(payload: request.body.read, signature: request.env['HTTP
 
 `Github::Runners::TechnicalEvents#collect` is an opt-in source for a scheduled
 LegionIO workflow. Each job reads one configured public LegionIO repository
-through the existing GitHub client. It returns at most one open issue revision
+through the existing GitHub client with native `Legion::JSON` serialization and
+symbol-keyed collection data. Ordinary client responses keep their existing key
+format. It returns at most one open issue revision
 or merged pull request. It never starts a second workflow, creates a webhook,
 posts a comment, runs code from GitHub or invokes a model.
 

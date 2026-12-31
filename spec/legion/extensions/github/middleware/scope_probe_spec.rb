@@ -50,6 +50,17 @@ RSpec.describe Legion::Extensions::Github::Middleware::ScopeProbe do
     end
   end
 
+  context 'with the real client callback signatures' do
+    let(:handler) { Object.new.extend(Legion::Extensions::Github::Helpers::Client) }
+
+    it 'passes success and denial metadata as keywords' do
+      [200, 403, 404].each do |status|
+        stubs.get('/repos/example/project') { [status, { 'Content-Type' => 'application/json' }, '{}'] }
+        expect { conn.get('/repos/example/project') }.not_to raise_error
+      end
+    end
+  end
+
   describe 'non-repo path' do
     it 'does not call scope handlers for global endpoints' do
       stubs.get('/user') do

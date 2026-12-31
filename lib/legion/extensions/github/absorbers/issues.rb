@@ -1,7 +1,8 @@
 # lib/legion/extensions/github/absorbers/issues.rb
 # frozen_string_literal: true
 
-require_relative 'helpers'
+require 'legion/logging/helper'
+require 'legion/extensions/github/absorbers/helpers'
 
 module Legion
   module Extensions
@@ -16,7 +17,8 @@ module Legion
         # Publishes normalized work items to the configured task-chain entry.
         module Issues
           extend self
-          extend Helpers
+          extend Legion::Extensions::Github::Absorbers::Helpers
+          include Legion::Logging::Helper
 
           CACHE_TTL = 86_400 # 24 hours
 
@@ -180,9 +182,14 @@ module Legion
             }
             task_opts[:exchange] = exchange if exchange
 
-            Legion::Transport::Messages::Task.new(**task_opts).publish
+            publication = Legion::Transport::Messages::Task.new(**task_opts).publish
+            return publication unless publication.is_a?(Hash) && publication[:accepted] == false
+
+            { absorbed: false, reason: :publish_failed, publication_status: publication[:status], message: publication[:error] }
+          rescue NameError, TypeError, ArgumentError, FrozenError => e
+            raise e
           rescue StandardError => e
-            log.warn("Absorber publish failed: #{e.message}")
+            handle_exception(e, level: :warn, operation: :publish_github_work_item)
             { absorbed: false, reason: :publish_failed, message: e.message }
           end
 
@@ -205,9 +212,6 @@ module Legion
 
           def factory_engine?
             Legion::Settings.dig(:fleet, :work_item, :engine).to_s == 'factory'
-          rescue StandardError => e
-            log.warn("Unable to resolve factory engine setting: #{e.message}")
-            false
           end
 
           # Direct delegators to Legion::Cache and Legion::JSON.

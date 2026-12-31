@@ -118,6 +118,8 @@ client.verify_signature(payload: request.body.read, signature: request.env['HTTP
                         secret: 'webhook_secret')
 ```
 
+Factory issue intake requires `legion-transport >= 1.4.17` for native explicit-exchange routing.
+
 ## Functions
 
 ### Read-only technical events

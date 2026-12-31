@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.18] - 2026-12-31
+
+### Fixed
+- Require `legion-transport >= 1.4.17` so Factory issue intake can resolve its explicit exchange through the native Task message.
+
 ## [0.3.17] - 2026-12-31
 
 ### Fixed

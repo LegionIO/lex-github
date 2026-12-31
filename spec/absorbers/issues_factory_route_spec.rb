@@ -63,6 +63,23 @@ RSpec.describe Legion::Extensions::Github::Absorbers::Issues do
     expect(result[:work_item_id]).to be_a(String)
   end
 
+  it 'resolves the Factory exchange through the native Task message before publication' do
+    exchange = double('factory exchange', name: 'lex.factory')
+    allow(Legion::Transport::Exchange).to receive(:new).with('lex.factory').and_return(exchange)
+    allow(Legion::Transport::Messages::Task).to receive(:new).and_wrap_original do |constructor, **options|
+      message = constructor.call(**options)
+      destination = message.exchange
+      destination = destination.new(message.publish_exchange_name) if destination.is_a?(Class)
+      expect(destination.name).to eq('lex.factory')
+      expect(message.routing_key).to eq('lex.factory.runners.factory.run_pipeline')
+      expect(message.message).to include(work_item: hash_including(source: 'github'), function: 'run_pipeline', task_id: 99)
+      allow(message).to receive(:publish).and_return(true)
+      message
+    end
+
+    expect(described_class.absorb(payload: payload)).to include(absorbed: true)
+  end
+
   it 'does not claim absorption for rejected or unconfirmed publications' do
     %i[failed unknown].each do |status|
       allow(task_message).to receive(:publish).and_return(accepted: false, status: status, error: 'unconfirmed delivery')

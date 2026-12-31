@@ -120,6 +120,14 @@ client.verify_signature(payload: request.body.read, signature: request.env['HTTP
 
 Factory issue intake requires `legion-transport >= 1.4.17` for native explicit-exchange routing.
 
+### Read current PR evidence locally
+
+`client.pull_request_evidence(owner:, repo:, pull_number:, expected_head_sha:)` reads the exact PR and full commit SHA through the configured native connection, including the Enterprise endpoint. It starts no job and makes no mutation. Existing cached PR reads keep their contract.
+
+A successful read returns `success: true, complete: true`, the observed head/target, native PR state/draft/review decision, typed check/status contexts with native requiredness, latest non-pending review states, and every review thread's resolved/outdated flags. It returns no actor identities, comment bodies, titles or diffs, and supplies no approval verdict. A missing rollup or native review decision remains `nil`. Completeness describes only the selected fetched facts: reported contexts do not inventory required checks that never reported. User-requested check contracts, measured quality and permission to merge remain separate.
+
+Each connection uses pages of 100 with at most 100 page requests, plus initial/closing identity reads. Each request retains configured timeouts or uses bounded connection/read limits of 10/30 seconds. Missing, truncated, detectably changing or inaccessible evidence returns `success: false, complete: false, reason:`; native transport exceptions propagate. The final read rechecks head and target. This is observed evidence over a read interval, not an atomic remote lock or permission to ship.
+
 ## Functions
 
 ### Read-only technical events

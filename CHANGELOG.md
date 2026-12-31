@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.19] - 2026-12-31
+
+### Added
+- Read uncached, bounded PR evidence through the local client, binding complete check/status, latest review and thread-resolution facts to the expected immutable head without deciding approval.
+
 ## [0.3.18] - 2026-12-31
 
 ### Fixed

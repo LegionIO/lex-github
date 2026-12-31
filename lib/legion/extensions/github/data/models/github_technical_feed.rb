@@ -54,15 +54,58 @@ module Legion
             ids.merge(payload.slice(:overlap_policy))
           end
 
+          # The statement observes the original task snapshot. Later task changes
+          # remain the host outcome writer's responsibility; no lock/lease is held.
+          def claim_current_source(expected_task:, checkpoint:, advanced:, event:, task_id:, **)
+            raise ArgumentError, 'GitHub receipt claim requires the original task identity' unless expected_task.is_a?(Hash) && expected_task[:id] == task_id
+            unless Legion::Data::Model::Task.db.equal?(self.class.db)
+              raise Legion::Extensions::Github::Error, 'Scheduled GitHub tasks and feeds must share a database'
+            end
+
+            updates = claim_values(checkpoint: checkpoint, advanced: advanced, event: event, task_id: task_id)
+            original = Legion::Data::Model::Task.where(expected_task)
+            claimed = if new?
+                        attributes = values.merge(updates)
+                        selected = original.select(*attributes.map { |column, value| Sequel.as(value, column) })
+                        inserted = self.class.select_all.insert_select(attributes.keys, selected)
+                        raise Legion::Extensions::Github::Error, 'Native conditional GitHub receipt insertion is unavailable on this adapter' if inserted.nil?
+
+                        inserted != false
+                      else
+                        self.class.where(id: id, generation: self[:generation]).where(original.exists).update(updates).positive?
+                      end
+            return { source_current: true, claimed: true } if claimed
+
+            unclaimed_source(expected_task: expected_task, task_id: task_id)
+          rescue Sequel::UniqueConstraintViolation => e
+            handle_exception(e, level: :warn, operation: :claim_technical_feed, repository: self[:repository])
+            raise e unless self.class.where(tenant_id: self[:tenant_id], repository: self[:repository]).any?
+
+            unclaimed_source(expected_task: expected_task, task_id: task_id)
+          end
+
+          def unclaimed_source(expected_task:, task_id:, **)
+            current = Legion::Data::Model::Task[task_id]
+            unless current && current.values.slice(*expected_task.keys) == expected_task
+              return { source_current: false, current_task: current&.values&.slice(:status, :cancelled_at) }
+            end
+
+            winning = self.class.where(tenant_id: self[:tenant_id], repository: self[:repository]).first
+            _, matching = winning.checkpoint_for(task_id: task_id) if winning
+            { source_current: true, claimed: false, event: matching }
+          end
+
+          def claim_values(checkpoint:, advanced:, event:, task_id:, **)
+            { generation: self[:generation].to_i + 1, checkpoint: json_dump(event ? checkpoint : advanced),
+              pending_task_id: event && task_id, pending: event && json_dump({ checkpoint: advanced, event: event }) }
+          end
+
           # Optimistic claim after GitHub responds. No Data connection or
           # transaction is held during inference, network I/O or handoff.
           def claim(checkpoint:, advanced:, event:, task_id:, **)
-            updates = { generation: self[:generation].to_i + 1, checkpoint: json_dump(event ? checkpoint : advanced),
-                        pending_task_id: event && task_id, pending: event && json_dump({ checkpoint: advanced, event: event }) }
+            updates = claim_values(checkpoint: checkpoint, advanced: advanced, event: event, task_id: task_id)
             if new?
-              # A competing first insert must leave the task transaction
-              # usable for reading the winning receipt on PostgreSQL.
-              self.class.db.transaction(savepoint: true) { self.class.create(values.merge(updates)) }
+              self.class.create(values.merge(updates))
             else
               return false unless self.class.where(id: id, generation: self[:generation]).update(updates).positive?
             end

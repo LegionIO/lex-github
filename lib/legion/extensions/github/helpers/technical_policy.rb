@@ -100,14 +100,12 @@ module Legion
             'screened'
           end
 
-          private
-
-          def safe_path?(path:)
+          def safe_path?(path:, **)
             path.is_a?(String) && path.bytesize.between?(1, 256) && path.ascii_only? && path.match?(RELATIVE_PATH) &&
               !path.match?(%r{(?:\A|/)\.{1,2}(?:/|\z)}) && !path.match?(CREDENTIAL_PATH) && !path.match?(Legion::Extensions::Github::SELF_WORK)
           end
 
-          def complete?(messages:)
+          def complete?(messages:, **)
             messages.any? && messages.all? { |text| text.is_a?(String) && !text.strip.empty? && !text.match?(ASSISTED) }
           end
         end

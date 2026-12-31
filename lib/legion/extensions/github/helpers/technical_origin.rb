@@ -75,14 +75,12 @@ module Legion
             cached
           end
 
-          private
-
-          def scoped?(parent_id:, tenant_id:)
+          def scoped?(parent_id:, tenant_id:, **)
             (tenant_id.nil? || (tenant_id.is_a?(String) && !tenant_id.strip.empty?)) &&
               tenant_id == Legion::Settings.dig(:data, :tenant_id) && parent_id.is_a?(Integer) && parent_id.positive?
           end
 
-          def legacy(event:, tenant_id:, parent_id:)
+          def legacy(event:, tenant_id:, parent_id:, **)
             return held(reason: 'cache_unavailable') unless local_cache_connected?
 
             @ttl = @policy.fetch(:origin_ttl_seconds)
@@ -93,11 +91,11 @@ module Legion
             cached
           end
 
-          def renewable?(event:, result:)
+          def renewable?(event:, result:, **)
             !event.key?(:origin_status) && %w[missing expired changed_policy changed_receipt].include?(result[:origin_reason])
           end
 
-          def identified?(event:)
+          def identified?(event:, **)
             return false unless event in { source: 'github', repository: String, number: Integer => number, author: String, title: String, revision: String }
             return false unless number.positive? && !event[:author].empty?
 
@@ -105,12 +103,12 @@ module Legion
             kind && event[:source_id] == "github:#{event[:repository]}:#{kind}:#{number}" && event[:event_id] == "#{event[:source_id]}:#{event[:revision]}"
           end
 
-          def excluded?(event:, origin:)
+          def excluded?(event:, origin:, **)
             origin.excluded_author?(login: event[:author]) || origin.self_work?(text: event[:title]) ||
               [event[:number], *event[:closes]].any? { |number| origin.excluded?(number: number) }
           end
 
-          def stored(parent_id:, tenant_id:)
+          def stored(parent_id:, tenant_id:, **)
             task = Legion::Data::Model::Task.where(id: parent_id, tenant_id: tenant_id, status: 'task.completed', cancelled_at: nil,
                                                    parent_id: nil, relationship_id: nil).first
             return unless task && task[:results].is_a?(String) && task[:function_args].is_a?(String)
@@ -142,15 +140,15 @@ module Legion
             held(reason: 'invalid_receipt')
           end
 
-          def screened(reason:)
+          def screened(reason:, **)
             { origin_status: 'screened', origin_reason: reason }
           end
 
-          def held(reason:)
+          def held(reason:, **)
             { origin_status: 'unverified', origin_reason: reason }
           end
 
-          def digest(value:)
+          def digest(value:, **)
             Digest::SHA256.hexdigest(json_dump(value))
           end
         end

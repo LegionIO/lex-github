@@ -120,20 +120,6 @@ module Legion
 
           include Legion::Extensions::Helpers::Lex if Legion::Extensions.const_defined?(:Helpers, false) &&
                                                       Legion::Extensions::Helpers.const_defined?(:Lex, false)
-
-          private
-
-          def graphql_connection(owner: nil, repo: nil, **)
-            resolved = respond_to?(:resolve_credential, true) ? resolve_credential(owner: owner, repo: repo) : nil
-            resolved_token = resolved&.dig(:token)
-
-            Faraday.new(url: 'https://api.github.com') do |conn|
-              conn.request :json
-              conn.response :json, content_type: /\bjson$/
-              conn.headers['Accept'] = 'application/vnd.github+json'
-              conn.headers['Authorization'] = "Bearer #{resolved_token}" if resolved_token
-            end
-          end
         end
       end
     end

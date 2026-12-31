@@ -42,7 +42,7 @@ module Legion
 
             { success: true, commit_sha: new_commit.body['sha'], tree_sha: new_tree.body['sha'] }
           rescue StandardError => e
-            log.warn(e.message)
+            handle_exception(e, level: :warn, operation: :github_commit_files)
             { success: false, error: e.message }
           end
 

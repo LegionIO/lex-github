@@ -3,16 +3,6 @@
 
 require 'spec_helper'
 
-# Minimal stubs for isolated testing
-module Legion
-  unless defined?(Legion::Cache)
-    module Cache
-      def self.get(key); end
-      def self.set(key, value, ttl: nil); end
-    end
-  end
-end
-
 require 'legion/extensions/github/absorbers/helpers'
 
 RSpec.describe Legion::Extensions::Github::Absorbers::Helpers do
@@ -31,7 +21,7 @@ RSpec.describe Legion::Extensions::Github::Absorbers::Helpers do
     end
 
     it 'returns false for human users' do
-      payload = { 'sender' => { 'login' => 'matt-iverson', 'type' => 'User' } }
+      payload = { 'sender' => { 'login' => 'contributor', 'type' => 'User' } }
       expect(instance.bot_generated?(payload)).to be false
     end
 

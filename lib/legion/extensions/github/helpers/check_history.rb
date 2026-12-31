@@ -40,8 +40,6 @@ module Legion
             { check_history: history, checks: current ? check_totals(runs: latest) : nil }.compact
           end
 
-          private
-
           def check_totals(runs:, **)
             return unless runs&.all? { |run| run[:status] == 'COMPLETED' && run[:conclusion] }
 

@@ -16,17 +16,24 @@ module Legion
 
           DEFAULT_TTL = 300
 
-          def cached_get(cache_key, ttl: nil)
+          def cached_get(cache_key, ttl: nil, **)
             if cache_connected?
               result = cache_get(cache_key)
-              return result if result
+              if result
+                log.debug 'operation=github_cache_read tier=shared hit=true'
+                return result
+              end
             end
 
             if local_cache_connected?
               result = local_cache_get(cache_key)
-              return result if result
+              if result
+                log.debug 'operation=github_cache_read tier=local hit=true'
+                return result
+              end
             end
 
+            log.debug 'operation=github_cache_read hit=false'
             result = yield
             effective_ttl = ttl || github_ttl_for(cache_key)
             cache_set(cache_key, result, ttl: effective_ttl) if cache_connected?
@@ -34,13 +41,14 @@ module Legion
             result
           end
 
-          def cache_write(cache_key, value, ttl: nil)
+          def cache_write(cache_key, value, ttl: nil, **)
             effective_ttl = ttl || github_ttl_for(cache_key)
             cache_set(cache_key, value, ttl: effective_ttl) if cache_connected?
             local_cache_set(cache_key, value, ttl: effective_ttl) if local_cache_connected?
           end
 
           def cache_invalidate(cache_key)
+            log.debug 'operation=github_cache_invalidate'
             cache_delete(cache_key) if cache_connected?
             local_cache_delete(cache_key) if local_cache_connected?
           end
@@ -62,7 +70,8 @@ module Legion
 
           def cache_connected?
             ::Legion::Cache.connected?
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_cache_cache_connected)
             false
           end
 
@@ -82,14 +91,13 @@ module Legion
             nil
           end
 
-          private
-
           def github_cache_ttls
             return DEFAULT_TTLS.merge(default: DEFAULT_TTL) unless defined?(Legion::Settings)
 
             overrides = Legion::Settings.dig(:github, :cache, :ttls) || {}
             DEFAULT_TTLS.merge(default: DEFAULT_TTL).merge(overrides.transform_keys(&:to_sym))
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_cache_github_cache_ttls)
             DEFAULT_TTLS.merge(default: DEFAULT_TTL)
           end
         end

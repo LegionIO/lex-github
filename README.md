@@ -128,6 +128,24 @@ A successful read returns `success: true, complete: true`, the observed head/tar
 
 Each connection uses pages of 100 with at most 100 page requests, plus initial/closing identity reads. Each request retains configured timeouts or uses bounded connection/read limits of 10/30 seconds. Missing, truncated, detectably changing or inaccessible evidence returns `success: false, complete: false, reason:`; native transport exceptions propagate. The final read rechecks head and target. This is observed evidence over a read interval, not an atomic remote lock or permission to ship.
 
+## SDK and local operations
+
+The published SDK response envelopes and raw provider key formats remain
+compatible. Native Legion JSON handles serialization; collector and bounded
+PR evidence data remain symbol keyed. Global `github` credential/configuration
+inputs retain their existing location. Interactive authentication and App setup
+remain local daemon operations.
+
+Vault writes use the public Crypt KV API with the documented literal `github/...`
+keys. App scalar records retain their `value` field; OAuth records retain their
+existing hash fields and reads return the stored record. This release performs
+no secret migration or path fallback.
+
+The inherited App webhook poller has no established source identity or delivery
+contract. A repository name alone cannot identify a webhook's deliveries. A
+configured unsupported source reports an error; it does not choose a hook or
+substitute repository activity events. See [issue #12](https://github.com/LegionIO/lex-github/issues/12).
+
 ## Functions
 
 ### Read-only technical events
@@ -284,13 +302,19 @@ calling GitHub. This distinguishes a slow read from an untouched delivery.
 The stored task owns the attempt and tenant. Older and ordinary schedules
 keep their existing lifecycle.
 
-Before saving a scheduled poll, the collector rechecks the original task in
-a short transaction on the shared database. A cancellation, changed tenant,
-replaced occurrence or lost execution scope during the GitHub read prevents
-that response from advancing the feed. Overlapping deliveries can still read
-the source. The existing generation check admits one update, and a duplicate
-of the same pending task can return the winning event. No database lock is
-held during the GitHub request.
+Before saving a scheduled poll, the collector uses a native conditional
+model statement matching the original task snapshot and feed generation.
+Changes visible to that statement, including cancellation, tenant, occurrence
+or execution scope changes during the GitHub read, refuse the receipt. First
+insertion requires native conditional-insert support with an actual returned
+result; an unsupported adapter is reported before writing. No application
+transaction, row lock or lease surrounds the read or claim.
+
+A task change after the statement snapshot remains the host outcome writer's
+responsibility. Overlapping reads can still occur; a losing delivery reads the
+winning receipt, and only the exact completed original source task can
+acknowledge it. The checkpoint never authorizes a new send or a replacement
+occurrence.
 
 If a late copy cannot claim a poll and the original is still running, the
 collector reports `task.running` with no events. An untouched superseded poll

@@ -2,6 +2,8 @@
 # frozen_string_literal: true
 
 require 'legion/logging/helper'
+require 'legion/cache/helper'
+require 'legion/json/helper'
 require 'legion/extensions/github/absorbers/helpers'
 
 module Legion
@@ -17,14 +19,18 @@ module Legion
         # Publishes normalized work items to the configured task-chain entry.
         module Issues
           extend self
+
           extend Legion::Extensions::Github::Absorbers::Helpers
           include Legion::Logging::Helper
+          include Legion::Cache::Helper
+          include Legion::JSON::Helper
 
           CACHE_TTL = 86_400 # 24 hours
 
           def description_max_bytes
             Legion::Settings.dig(:fleet, :work_item, :description_max_bytes) || 32_768
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_issues_description_max_bytes)
             32_768
           end
 
@@ -108,8 +114,6 @@ module Legion
               }
             }
           end
-
-          private
 
           def default_config
             {
@@ -214,18 +218,9 @@ module Legion
             Legion::Settings.dig(:fleet, :work_item, :engine).to_s == 'factory'
           end
 
-          # Direct delegators to Legion::Cache and Legion::JSON.
-          # These thin wrappers satisfy the HelperMigration cops at call sites
-          # while preserving full control over key format and arguments.
-          # rubocop:disable Legion/HelperMigration/DirectCache, Legion/HelperMigration/DirectJson
-          def cache_set(key, value, ttl: nil)
-            Legion::Cache.set(key, value, ttl: ttl)
-          end
-
-          def json_dump(object)
-            Legion::JSON.dump(object)
-          end
-          # rubocop:enable Legion/HelperMigration/DirectCache, Legion/HelperMigration/DirectJson
+          # raw_payload_ref is the published, fully qualified fleet key read by
+          # the existing pipeline owners. Use the native namespace hook.
+          def cache_namespace = ''
         end
       end
     end

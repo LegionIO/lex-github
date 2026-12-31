@@ -11,3 +11,6 @@
 .rspec_status
 Gemfile.lock
 *.gem
+
+# Immutable SDK inputs shared with the official PR companion action
+/.ci-dependencies/

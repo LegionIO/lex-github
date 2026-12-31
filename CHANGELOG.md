@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.20] - 2026-12-31
+
+### Changed
+- Keep collector source-task checks and feed-generation claims in native conditional model statements without application transactions or row locks. Preserve original task receipts and report unsupported conditional insertion before writing.
+- Move runner implementation helpers out of native operation discovery, retain supported positional inputs, and accept additional keyword context without changing required fields.
+- Express existing interactive authentication and App setup as local daemon operations using native metadata and preserve ordinary GitHub fleet runners.
+- Use native logging and Legion JSON across the existing SDK while preserving public response envelopes and legacy wire-key formats.
+- Use the public Crypt KV API with the existing literal owner keys and documented scalar `value` records; retain OAuth record hashes without migrating stored data.
+- Replace handwritten Host/Data test substitutes with native SDK interfaces and disposable owner-migrated databases; deny network access except the existing literal local callback example.
+
+### Fixed
+- Report and propagate an undefined configured webhook poller source instead of silently returning; the separate source-contract gap remains tracked in #12.
+
+
 ## [0.3.19] - 2026-12-31
 
 ### Added

@@ -34,31 +34,31 @@ module Legion
     module Github
       class Client
         include Legion::JSON::Helper
-        include Helpers::Client
-        include Helpers::Cache
-        include Runners::Repositories
-        include Runners::Issues
-        include Runners::PullRequests
-        include Runners::Users
-        include Runners::Organizations
-        include Runners::Gists
-        include Runners::Search
-        include Runners::Commits
-        include Runners::Labels
-        include Runners::Comments
-        include Runners::Branches
-        include Runners::Contents
-        include Runners::Actions
-        include Runners::Checks
-        include Runners::Releases
-        include Runners::Deployments
-        include Runners::RepositoryWebhooks
-        include App::Runners::Auth
-        include App::Runners::Webhooks
-        include App::Runners::Manifest
-        include App::Runners::Installations
-        include App::Runners::CredentialStore
-        include OAuth::Runners::Auth
+        include Legion::Extensions::Github::Helpers::Client
+        include Legion::Extensions::Github::Helpers::Cache
+        include Legion::Extensions::Github::Runners::Repositories
+        include Legion::Extensions::Github::Runners::Issues
+        include Legion::Extensions::Github::Runners::PullRequests
+        include Legion::Extensions::Github::Runners::Users
+        include Legion::Extensions::Github::Runners::Organizations
+        include Legion::Extensions::Github::Runners::Gists
+        include Legion::Extensions::Github::Runners::Search
+        include Legion::Extensions::Github::Runners::Commits
+        include Legion::Extensions::Github::Runners::Labels
+        include Legion::Extensions::Github::Runners::Comments
+        include Legion::Extensions::Github::Runners::Branches
+        include Legion::Extensions::Github::Runners::Contents
+        include Legion::Extensions::Github::Runners::Actions
+        include Legion::Extensions::Github::Runners::Checks
+        include Legion::Extensions::Github::Runners::Releases
+        include Legion::Extensions::Github::Runners::Deployments
+        include Legion::Extensions::Github::Runners::RepositoryWebhooks
+        include Legion::Extensions::Github::App::Runners::Auth
+        include Legion::Extensions::Github::App::Runners::Webhooks
+        include Legion::Extensions::Github::App::Runners::Manifest
+        include Legion::Extensions::Github::App::Runners::Installations
+        include Legion::Extensions::Github::App::Runners::CredentialStore
+        include Legion::Extensions::Github::OAuth::Runners::Auth
 
         EVIDENCE_PAGE_LIMIT = 100
         EVIDENCE_IDENTITY = <<~GRAPHQL
@@ -116,7 +116,7 @@ module Legion
         class EvidenceUnavailable < Legion::Extensions::Github::Error
           attr_reader :reason
 
-          def initialize(reason:)
+          def initialize(reason:, **)
             @reason = reason
             super("GitHub PR evidence unavailable (#{reason})")
           end
@@ -157,9 +157,7 @@ module Legion
           result.merge(success: result[:origin_status] == 'screened', parent_id: parent_id)
         end
 
-        private
-
-        def evidence_request(conn:, query:, variables:)
+        def evidence_request(conn:, query:, variables:, **)
           # Reuse the configured endpoint and native credential chain, including Enterprise.
           path = conn.url_prefix.path.sub(%r{/api/v3/?\z}, '/api/graphql')
           path = "#{path.delete_suffix('/')}/graphql" unless path.end_with?('/api/graphql')
@@ -175,14 +173,14 @@ module Legion
           body
         end
 
-        def evidence_inputs!(owner:, repo:, number:, head:)
+        def evidence_inputs!(owner:, repo:, number:, head:, **)
           unless [owner, repo].all? { |value| value.is_a?(String) && !value.strip.empty? } &&
                  number.is_a?(Integer) && number.positive? && head.is_a?(String) && head.match?(/\A[0-9a-f]{40}\z/)
             raise ArgumentError, 'PR evidence requires a repository, positive PR number and full commit SHA'
           end
         end
 
-        def evidence_identity(body:, repository:, number:, head:)
+        def evidence_identity(body:, repository:, number:, head:, **)
           data = body[:data]
           source = data[:repository] if data.is_a?(Hash)
           unless source in { nameWithOwner: String => name, pullRequest: { id: String => id, number: ^number } => pull }
@@ -205,7 +203,7 @@ module Legion
           pull.slice(*fields).merge(repository: name, rollup: evidence_rollup(rollup: rollup, head: head))
         end
 
-        def evidence_rollup(rollup:, head:)
+        def evidence_rollup(rollup:, head:, **)
           return if rollup.nil?
 
           unless rollup in { commit: { oid: ^head }, state: String, contextCount: { totalCount: Integer => count } }
@@ -216,7 +214,7 @@ module Legion
           rollup.slice(:commit, :state, :contextCount, :checkRunCountsByState, :statusContextCountsByState)
         end
 
-        def evidence_pages(conn:, variables:, identity:, scope:)
+        def evidence_pages(conn:, variables:, identity:, scope:, **)
           totals = { checks: identity.dig(:rollup, :contextCount, :totalCount), threads: identity[:threadCount][:totalCount],
                      reviews: identity[:reviewCount][:totalCount] }
           collections = totals.to_h { |key, total| [key, { total: total, nodes: [], cursors: [], complete: false }] }
@@ -237,7 +235,7 @@ module Legion
           raise EvidenceUnavailable.new(reason: :pagination_limit)
         end
 
-        def evidence_page!(collection:, page:, absent:)
+        def evidence_page!(collection:, page:, absent:, **)
           if absent
             collection[:complete] = true
             return
@@ -261,7 +259,7 @@ module Legion
           end
         end
 
-        def evidence_cursor!(collection:, cursor:, nodes:)
+        def evidence_cursor!(collection:, cursor:, nodes:, **)
           unless nodes.any? && cursor.is_a?(String) && !cursor.empty? && !collection[:cursors].include?(cursor)
             raise EvidenceUnavailable.new(reason: :incomplete_page)
           end
@@ -269,7 +267,7 @@ module Legion
           collection[:cursors] << cursor
         end
 
-        def evidence_check(node:, head:)
+        def evidence_check(node:, head:, **)
           case node
           in { __typename: 'CheckRun', id: String, isRequired: true | false, status: String, conclusion: String | nil, checkSuite: { commit: { oid: ^head } } }
             fields = node.slice(:id, :status, :conclusion)
@@ -281,7 +279,7 @@ module Legion
           fields.merge(type: node[:__typename], required: node[:isRequired], commit_sha: head)
         end
 
-        def evidence_thread(node:)
+        def evidence_thread(node:, **)
           unless node in { id: String, isResolved: true | false, isOutdated: true | false }
             raise EvidenceUnavailable.new(reason: :incomplete_threads)
           end
@@ -289,7 +287,7 @@ module Legion
           { id: node[:id], resolved: node[:isResolved], outdated: node[:isOutdated] }
         end
 
-        def evidence_review(node:)
+        def evidence_review(node:, **)
           unless node in { id: String, state: String, commit: { oid: String } | nil }
             raise EvidenceUnavailable.new(reason: :incomplete_reviews)
           end
@@ -297,7 +295,7 @@ module Legion
           { id: node[:id], state: node[:state], commit_sha: node.dig(:commit, :oid) }
         end
 
-        def evidence_result(identity:, collections:)
+        def evidence_result(identity:, collections:, **)
           contexts = collections[:checks][:nodes].map { |node| evidence_check(node: node, head: identity[:headRefOid]) }
           threads = collections[:threads][:nodes].map { |node| evidence_thread(node: node) }
           reviews = collections[:reviews][:nodes].map { |node| evidence_review(node: node) }

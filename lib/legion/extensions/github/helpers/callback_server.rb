@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'legion/logging/helper'
+
 require 'socket'
 require 'uri'
 
@@ -8,6 +10,8 @@ module Legion
     module Github
       module Helpers
         class CallbackServer
+          include Legion::Logging::Helper
+
           RESPONSE_HTML = <<~HTML
             <html><body style="font-family:sans-serif;text-align:center;padding:40px;">
             <h2>GitHub authentication complete</h2><p>You can close this window.</p></body></html>
@@ -26,10 +30,11 @@ module Legion
           def start
             @server = TCPServer.new('127.0.0.1', 0)
             @port = @server.addr[1]
+            # Local interactive OAuth owns one callback thread and bounded shutdown.
             @thread = Thread.new { listen } # rubocop:disable ThreadSafety/NewThread
           end
 
-          def wait_for_callback(timeout: 120)
+          def wait_for_callback(timeout: 120, **)
             @mutex.synchronize do
               @cv.wait(@mutex, timeout) unless @result
               @result
@@ -38,7 +43,8 @@ module Legion
 
           def shutdown
             @server&.close
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_callback_server_shutdown)
             nil
           ensure
             @thread&.join(2)
@@ -48,8 +54,6 @@ module Legion
           def redirect_uri
             "http://127.0.0.1:#{@port}/callback"
           end
-
-          private
 
           def listen
             loop do
@@ -74,9 +78,11 @@ module Legion
               client.close
               break if @result
             end
-          rescue IOError # rubocop:disable Legion/RescueLogging/NoCapture
+          rescue IOError => e
+            handle_exception(e, level: :warn, operation: :github_callback_listen)
             nil
           rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_callback_server_listen)
             @mutex.synchronize do
               @result ||= { error: e.message }
               @cv.broadcast

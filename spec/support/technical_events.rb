@@ -1,48 +1,29 @@
 # frozen_string_literal: true
 
-require 'sequel'
-require 'sequel/extensions/migration'
-
-# Standalone specs record the host's runner declarations without loading the
-# daemon or making it a dependency of the GitHub client.
-module Legion
-  module Extensions
-    module Definitions
-      def definition(name, **fields)
-        (@definitions ||= {})[name] = fields
-      end
-
-      def definition_for(name)
-        @definitions.fetch(name)
-      end
-    end
-  end
-end
+require 'tmpdir'
+require 'legion/data'
+require 'legion/data/migration'
 
 require 'legion/extensions/github/runners/technical_events'
 
 module TechnicalEventsFixture
-  def self.setup
-    database = Sequel.sqlite
-    Sequel::Model.db = database
-    migrations = File.join(Gem.loaded_specs.fetch('legion-data').full_gem_path, 'lib/legion/data/migrations')
-    %w[004_add_extensions 005_add_runners 006_add_functions 008_add_tasks 024_add_tenant_partition_columns 032_add_task_cancelled_at].each do |name|
-      load File.join(migrations, "#{name}.rb")
-      Sequel::Migration.descendants.pop.apply(database, :up)
+  def self.with_data
+    Dir.mktmpdir('github-data-spec') do |directory|
+      config = {
+        adapter: 'sqlite', connected: false, creds: { database: File.join(directory, 'tasks.db') },
+        local: { enabled: false }, cache: { static_cache: false, auto_enable: false },
+        migrations: { auto_migrate: true }, models: { autoload: true, continue_on_load_fail: false }
+      }
+      Legion::Settings.with_overlay(data: config) do
+        Legion::Data.setup_global
+        root = File.expand_path('../../lib/legion/extensions/github/data', __dir__)
+        Legion::Data::Migration.migrate_extension(path: File.join(root, 'migrations'), namespace: 'Legion::Extensions::Github', name: 'github')
+        Legion::Data::Models.load_extension(path: File.join(root, 'models'), namespace: 'Legion::Data::Model::Github')
+        yield
+      ensure
+        Legion::Data.shutdown
+      end
     end
-    # Exercise the optional execution scope in the host's guarded status writer.
-    database.alter_table(:tasks) do
-      add_column :execution_token, String
-      add_column :attempt_id, Integer
-    end
-    Sequel::Migrator.run(database, File.expand_path('../../lib/legion/extensions/github/data/migrations', __dir__))
-
-    require 'legion/data/models/extension'
-    require 'legion/data/models/runner'
-    require 'legion/data/models/function'
-    require 'legion/data/models/task'
-    require 'legion/extensions/github/data/models/github_technical_feed'
-    database
   end
 
   def new_task(tenant: nil, repo: repository, **)

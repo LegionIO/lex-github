@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'legion/logging/helper'
+require 'legion/json'
 require 'legion/extensions/github/version'
 require 'legion/extensions/github/settings'
 require 'legion/extensions/github/data'
@@ -52,6 +54,8 @@ require 'legion/extensions/github/cli/runner'
 module Legion
   module Extensions
     module Github
+      extend Legion::Logging::Helper
+
       extend Legion::Extensions::Core if Legion::Extensions.const_defined? :Core, false
 
       # The scheduler needs a durable checkpoint. Other GitHub runners still
@@ -103,13 +107,11 @@ module Legion
             { 'class'   => cmd[:class_name],
               'methods' => cmd[:methods].transform_values { |m| { 'desc' => m[:desc], 'args' => m[:args] } } }
           end
-          ::File.write(manifest_path, ::JSON.pretty_generate(
-                                        'gem' => 'lex-github', 'version' => VERSION,
-                                        'alias' => 'github', 'commands' => serialized
-                                      ))
+          ::File.write(manifest_path, json_pretty_generate('gem' => 'lex-github', 'version' => VERSION,
+                                                           'alias' => 'github', 'commands' => serialized))
         end
       rescue StandardError => e
-        warn "[lex-github] CLI manifest write skipped: #{e.message}" if ENV['LEGION_DEBUG']
+        handle_exception(e, level: :warn, operation: :github_cli_manifest)
       end
     end
   end

@@ -8,7 +8,7 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
   let(:repository) { 'LegionIO/legion-data' }
   let(:policy) { Legion::Extensions::Github.default_settings.fetch(:technical_events).merge(enabled: true) }
   let(:runner) { Object.new.extend(described_class) }
-  let(:extension) { Legion::Data::Model::Extension.create(name: 'github', namespace: Legion::Extensions::Github.name) }
+  let(:extension) { Legion::Data::Model::Extension.where(namespace: Legion::Extensions::Github.name).first }
   let(:registered) { Legion::Data::Model::Runner.create(extension_id: extension.id, name: 'technical_events', namespace: described_class.name) }
   let(:function) { Legion::Data::Model::Function.create(runner_id: registered.id, name: 'collect') }
   let(:task) { new_task }
@@ -20,9 +20,7 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
   let(:requests) { [] }
   let(:client) { Legion::Extensions::Github::Client.new }
 
-  before(:context) { @database = TechnicalEventsFixture.setup }
-  after(:context) { @database.disconnect }
-  around { |example| @database.transaction(rollback: :always) { example.run } }
+  around { |example| TechnicalEventsFixture.with_data { example.run } }
 
   before do
     allow(runner).to receive_messages(settings: { technical_events: policy }, data_connected?: true)
@@ -52,6 +50,7 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
 
   it 'declares the scheduled function and persistent output without exposing a tool' do
     expect(described_class.public_instance_methods(false)).to eq([:collect])
+    expect(described_class.methods(false) & Legion::Extensions::Github::Helpers::TechnicalPoll.public_instance_methods(false)).to be_empty
     definition = described_class.definition_for(:collect)
     expect(definition).to include(remote_invocable: true, mcp_exposed: false, conditional_skip: :queued)
     expect(definition.fetch(:outputs).select { |_, fields| fields[:persist] }.keys).to match_array(%i[success repository events])
@@ -317,7 +316,7 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
       end
     end
 
-    def complete_legacy(kind: :issue)
+    def complete_legacy(kind: :issue, **)
       if kind == :issue
         responses << page(issues: [issue])
       else
@@ -491,10 +490,13 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
     expect(requests.last[:variables][:issues]).to eq('cursor-1')
   end
 
-  it 'uses only the stored task scope before starting an opted-in read' do
+  it 'keeps ordinary polls unbound and refuses a synthetic attempt schema' do
     source = scheduled_task(slot: 7, overlap_policy: 'allow_one_stale', tenant: 'project')
-    source.update(execution_token: 'current', attempt_id: 3)
-    expect(runner).to receive(:task_update).with(source.id, 'task.running', tenant_id: 'project', execution_token: 'current', attempt_id: 3) do
+    expect(Legion::Data::Model::Task.columns).not_to include(:execution_token, :attempt_id)
+    [{ execution_token: 'current' }, { attempt_id: 3 }].each do |fields|
+      expect { source.update(fields) }.to raise_error(Sequel::MassAssignmentRestriction)
+    end
+    expect(runner).to receive(:task_update).with(source.id, 'task.running', tenant_id: 'project') do
       expect(requests).to be_empty
       source.update(status: 'task.running')
       true
@@ -560,8 +562,7 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
   end
 
   it 'ignores a late response after the source loses ownership during the read' do
-    changes = [{ cancelled_at: date }, { status: 'task.failed' }, { tenant_id: 'other' }, { execution_token: 'later' },
-               { attempt_id: 4 }, { payload: Legion::JSON.dump({ schedule_id: 1, occurrence_id: 99 }) },
+    changes = [{ cancelled_at: date }, { status: 'task.failed' }, { tenant_id: 'other' }, { payload: Legion::JSON.dump({ schedule_id: 1, occurrence_id: 99 }) },
                { function_args: Legion::JSON.dump({ repository: 'LegionIO/legion-settings' }) }]
     changes.each do |fields|
       source = scheduled_task(slot: 7, overlap_policy: 'allow_one_stale', tenant: 'project')

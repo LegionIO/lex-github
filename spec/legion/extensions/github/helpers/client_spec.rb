@@ -307,15 +307,14 @@ RSpec.describe Legion::Extensions::Github::Helpers::Client do
 
   describe '#resolve_vault_app' do
     before do
-      allow(helper).to receive(:vault_get).with('github/app/private_key').and_return('-----BEGIN RSA PRIVATE KEY-----...')
-      allow(helper).to receive(:vault_get).with('github/app/app_id').and_return('12345')
-      allow(helper).to receive(:vault_get).with('github/app/installation_id').and_return('67890')
+      allow(Legion::Crypt).to receive(:get).with('github/app/private_key').and_return(value: '-----BEGIN RSA PRIVATE KEY-----...')
+      allow(Legion::Crypt).to receive(:get).with('github/app/app_id').and_return(value: '12345')
+      allow(Legion::Crypt).to receive(:get).with('github/app/installation_id').and_return(value: '67890')
       allow(helper).to receive(:fetch_token).and_return(nil)
       allow(helper).to receive(:store_token)
     end
 
     it 'generates a fresh installation token on cache miss' do
-      stub_const('Legion::Crypt', double)
       jwt_result = { result: 'fake-jwt' }
       token_result = { result: { 'token' => 'ghs_fresh', 'expires_at' => '2026-03-30T13:00:00Z' } }
       allow(helper).to receive(:generate_jwt).and_return(jwt_result)

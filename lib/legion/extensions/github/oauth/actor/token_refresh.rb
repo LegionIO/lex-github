@@ -1,11 +1,21 @@
 # frozen_string_literal: true
 
+require 'legion/crypt/helper'
+
 module Legion
   module Extensions
     module Github
       module OAuth
         module Actor
-          class TokenRefresh < Legion::Extensions::Actors::Every # rubocop:disable Legion/Extension/SelfContainedActorRunnerClass
+          class TokenRefresh < Legion::Extensions::Actors::Every
+            include Legion::Crypt::Helper
+
+            def vault_namespace = 'github'
+
+            def runner_class
+              self.class
+            end
+
             def use_runner?    = false
             def check_subtask? = false
             def generate_task? = false
@@ -14,10 +24,12 @@ module Legion
               3 * 60 * 60
             end
 
+            # Read-only settings predicate; no request, token refresh or cache I/O.
             # rubocop:disable-next Legion/Extension/ActorEnabledSideEffects
             def enabled?
               oauth_settings[:client_id] && oauth_settings[:client_secret]
-            rescue StandardError => _e
+            rescue StandardError => e
+              handle_exception(e, level: :warn, operation: :github_token_refresh_enabled)
               false
             end
 
@@ -39,33 +51,29 @@ module Legion
               store_delegated_token(result[:result])
               log.info('OAuth::Actor::TokenRefresh: delegated token refreshed')
             rescue StandardError => e
-              log.error("OAuth::Actor::TokenRefresh: #{e.message}")
+              handle_exception(e, level: :warn, operation: :github_token_refresh_manual)
             end
-
-            private
 
             def oauth_settings
               return {} unless defined?(Legion::Settings)
 
               Legion::Settings[:github]&.dig(:oauth) || {}
-            rescue StandardError => _e
+            rescue StandardError => e
+              handle_exception(e, level: :warn, operation: :github_token_refresh_oauth_settings)
               {}
             end
 
             def fetch_delegated_token
-              return nil unless defined?(Legion::Crypt)
-
-              vault_get('github/oauth/delegated/token')
-            rescue StandardError => _e
+              vault_get('oauth/delegated/token')
+            rescue StandardError => e
+              handle_exception(e, level: :warn, operation: :github_token_refresh_fetch_delegated_token)
               nil
             end
 
             def store_delegated_token(token_data)
-              return unless defined?(Legion::Crypt)
-
-              vault_write('github/oauth/delegated/token', token_data)
+              vault_write('oauth/delegated/token', **token_data)
             rescue StandardError => e
-              log.warn("OAuth::Actor::TokenRefresh#store_delegated_token: #{e.message}")
+              handle_exception(e, level: :warn, operation: :github_token_refresh_store_delegated_token)
             end
           end
         end

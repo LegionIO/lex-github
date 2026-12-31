@@ -60,16 +60,14 @@ module Legion
             'screened'
           end
 
-          private
-
-          def recorded_revision?(node:, record:, issue:)
+          def recorded_revision?(node:, record:, issue:, **)
             return node[:updatedAt] == record[:revision] && record[:occurred_at] == record[:revision] if issue
 
             node.dig(:mergeCommit, :oid) == record[:revision] && node[:headRefOid] == record[:head_sha] &&
               node[:mergedAt] == record[:occurred_at]
           end
 
-          def unchanged?(reviewed:, record:)
+          def unchanged?(reviewed:, record:, **)
             fields = %i[source repository number kind state author title source_id revision event_id occurred_at head_sha checks closes]
             return false unless reviewed.values_at(*fields) == record.values_at(*fields)
             return false if record.key?(:check_history) && record[:check_history] != reviewed[:check_history]

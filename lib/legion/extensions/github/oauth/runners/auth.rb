@@ -92,8 +92,8 @@ module Legion
 
             def oauth_connection(client_id: nil, client_secret: nil, **)
               Faraday.new(url: 'https://github.com') do |conn|
-                conn.request :json
-                conn.response :json, content_type: /\bjson$/
+                conn.request :json, encoder: Legion::JSON
+                conn.response :json, content_type: /\bjson$/, parser_options: { decoder: Legion::JSON, symbolize_keys: false }
                 conn.headers['Accept'] = 'application/json'
                 conn.request :authorization, :basic, client_id, client_secret if client_id && client_secret
               end

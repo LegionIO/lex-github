@@ -1,7 +1,7 @@
 # lib/legion/extensions/github/absorbers/actor.rb
 # frozen_string_literal: true
 
-require_relative 'issues'
+require 'legion/extensions/github/absorbers/issues'
 
 module Legion
   module Extensions

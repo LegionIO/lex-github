@@ -157,9 +157,7 @@ module Legion
               .merge(history.evaluate(pull: pull, head: head))
           end
 
-          private
-
-          def paginate_changed_files(node:, count:)
+          def paginate_changed_files(node:, count:, **)
             paths = []
             cursor = nil
             head = node.fetch(:headRefOid)
@@ -180,12 +178,12 @@ module Legion
             nil
           end
 
-          def file_page_at(number:, cursor:, head:, merge:, count:)
+          def file_page_at(number:, cursor:, head:, merge:, count:, **)
             pull, = revision(document: FILES, variables: { number: number, after: cursor }, head: head, merge: merge)
             pull[:files] if count.eql?(pull[:changedFiles])
           end
 
-          def validated_file_page(files:, paths:, count:)
+          def validated_file_page(files:, paths:, count:, **)
             return unless files.is_a?(Hash) && files[:pageInfo].is_a?(Hash)
 
             nodes = files[:nodes]
@@ -195,11 +193,11 @@ module Legion
             page_cursor(info: files[:pageInfo], collected: paths.size, count: count)
           end
 
-          def valid_file_nodes?(nodes:, collected:, count:)
+          def valid_file_nodes?(nodes:, collected:, count:, **)
             nodes.is_a?(Array) && nodes.size.between?(1, 100) && nodes.all?(Hash) && collected + nodes.size <= count
           end
 
-          def page_cursor(info:, collected:, count:)
+          def page_cursor(info:, collected:, count:, **)
             return :complete if info[:hasNextPage] == false && collected == count
             return unless info[:hasNextPage] == true && collected < count
 

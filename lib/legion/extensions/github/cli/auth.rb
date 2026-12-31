@@ -8,7 +8,7 @@ module Legion
     module Github
       module CLI
         module Auth
-          include Helpers::Client
+          include Legion::Extensions::Github::Helpers::Client
 
           def login(client_id: nil, client_secret: nil, scopes: nil, **)
             cid = client_id || settings_client_id
@@ -20,13 +20,14 @@ module Legion
                        description: 'Set github.oauth.client_id or github.app.client_id in settings' }
             end
 
-            browser = Helpers::BrowserAuth.new(client_id: cid, client_secret: csec, scopes: sc)
+            browser = Legion::Extensions::Github::Helpers::BrowserAuth.new(client_id: cid, client_secret: csec, scopes: sc)
             result = browser.authenticate
 
             if result[:result]&.dig('access_token') && respond_to?(:store_oauth_token, true)
               user = begin
                 current_user(token: result[:result]['access_token'])
-              rescue StandardError => _e
+              rescue StandardError => e
+                handle_exception(e, level: :warn, operation: :github_auth_login)
                 'default'
               end
               store_oauth_token(
@@ -53,44 +54,14 @@ module Legion
               headers = response.respond_to?(:headers) ? response.headers : {}
               scopes_header = headers['X-OAuth-Scopes'] || headers['x-oauth-scopes']
               scopes = scopes_header&.split(',')&.map(&:strip)
-            rescue StandardError => _e
+            rescue StandardError => e
+              handle_exception(e, level: :warn, operation: :github_auth_status)
               user_info = {}
               scopes = nil
             end
 
             { result: { authenticated: true, auth_type: cred[:auth_type],
                         user: user_info['login'], scopes: scopes } }
-          end
-
-          private
-
-          def current_user(token:)
-            connection(token: token).get('/user').body['login']
-          end
-
-          def settings_client_id
-            return nil unless defined?(Legion::Settings)
-
-            Legion::Settings.dig(:github, :oauth, :client_id) ||
-              Legion::Settings.dig(:github, :app, :client_id)
-          rescue StandardError => _e
-            nil
-          end
-
-          def settings_client_secret
-            return nil unless defined?(Legion::Settings)
-
-            Legion::Settings.dig(:github, :app, :client_secret)
-          rescue StandardError => _e
-            nil
-          end
-
-          def settings_scopes
-            return nil unless defined?(Legion::Settings)
-
-            Legion::Settings.dig(:github, :oauth, :scopes)
-          rescue StandardError => _e
-            nil
           end
         end
       end

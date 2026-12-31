@@ -69,11 +69,11 @@ RSpec.describe Legion::Extensions::Github::Client do
     let(:page) { evidence_page(identity, checks: [run], threads: [thread], reviews: [review]) }
     let(:responses) { [identity, page, identity] }
 
-    def connection_page(nodes, more: false, cursor: nil, total: nodes.size)
+    def connection_page(nodes, more: false, cursor: nil, total: nodes.size, **)
       { nodes: nodes, totalCount: total, pageInfo: { hasNextPage: more, endCursor: cursor } }
     end
 
-    def evidence_page(source, checks:, threads:, reviews:, more: false)
+    def evidence_page(source, checks:, threads:, reviews:, more: false, **)
       result = Legion::JSON.load(Legion::JSON.dump(source))
       result[:threads] = connection_page(threads, more: more, cursor: 'threads-next', total: source[:threadCount][:totalCount])
       result[:reviews] = connection_page(reviews, more: more, cursor: 'reviews-next', total: source[:reviewCount][:totalCount])

@@ -10,7 +10,7 @@ module Legion
           RETRYABLE_STATUSES = [403, 429].freeze
           IDEMPOTENT_METHODS = %w[GET HEAD OPTIONS PUT DELETE].freeze
 
-          def initialize(app, resolver: nil)
+          def initialize(app, resolver: nil, **)
             super(app)
             @resolver = resolver
           end
@@ -37,8 +37,6 @@ module Legion
 
             response
           end
-
-          private
 
           def should_retry?(response)
             return false unless @resolver.respond_to?(:credential_fallback?)

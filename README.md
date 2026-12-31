@@ -280,8 +280,10 @@ alone does not prove a fix. The collector checks linked issues for excluded
 work before returning a PR. It fetches no details for foreign links. Open
 issues include creation and reopening times without a check grade.
 
-The extension migration creates `github_technical_feeds` with one checkpoint per
-tenant and repository. A subsequent job advances past a claimed revision only
+The native extension model is
+`Legion::Extensions::Github::Data::Model::GithubTechnicalFeed`. Its migration creates
+`github_technical_feeds` with one checkpoint per tenant and repository.
+A subsequent job advances past a claimed revision only
 after the previous source task saved the matching receipt. Failure leaves the
 revision eligible for a later poll. New work can arrive while an older scan is
 still running. The periodic refresh reads a newer time range and preserves the

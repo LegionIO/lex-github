@@ -11,7 +11,7 @@ jobs:
     uses: LegionIO/.github/.github/workflows/ci.yml@main
     with:
       companion-gems: >-
-        ${{ github.event_name == 'pull_request' && '{"legion-data":{"repository":"LegionIO/legion-data","ref":"d0fb9a27c50d41f5227e14a56e4c94e01a2f0a06"}}' || '{}' }}
+        ${{ github.event_name == 'pull_request' && '{"legion-data":{"repository":"LegionIO/legion-data","ref":"ad161048c058ae2f59c969c0253c6699aa0d39c6"}}' || '{}' }}
 
   excluded-files:
     uses: LegionIO/.github/.github/workflows/excluded-files.yml@main
@@ -20,7 +20,7 @@ jobs:
     uses: LegionIO/.github/.github/workflows/security-scan.yml@main
     with:
       companion-gems: >-
-        ${{ github.event_name == 'pull_request' && '{"legion-data":{"repository":"LegionIO/legion-data","ref":"d0fb9a27c50d41f5227e14a56e4c94e01a2f0a06"}}' || '{}' }}
+        ${{ github.event_name == 'pull_request' && '{"legion-data":{"repository":"LegionIO/legion-data","ref":"ad161048c058ae2f59c969c0253c6699aa0d39c6"}}' || '{}' }}
 
   version-changelog:
     uses: LegionIO/.github/.github/workflows/version-changelog.yml@main

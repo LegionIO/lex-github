@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.21] - 2026-12-31
+
+### Fixed
+- Load the technical feed model in GitHub's native extension namespace while preserving its table, checkpoints and pending task receipts.
+
 ## [0.3.20] - 2026-12-31
 
 ### Changed

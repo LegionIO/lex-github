@@ -16,7 +16,7 @@ module Legion
             return { reason: :untracked_task, skip_if_queued: true } unless task
 
             scope = { tenant_id: task[:tenant_id].to_s, repository: repository }
-            model = Legion::Data::Model::Github::GithubTechnicalFeed
+            model = Legion::Extensions::Github::Data::Model::GithubTechnicalFeed
             feed = model.where(scope).first || model.new(scope)
             checkpoint, replay = feed.checkpoint_for(task_id: task[:id])
             return { event: replay } if replay
@@ -50,8 +50,9 @@ module Legion
 
             return { event: event, reason: :no_changes } if feed.claim(checkpoint: checkpoint, advanced: advanced, event: event, task_id: task[:id])
 
-            _, matching = Legion::Data::Model::Github::GithubTechnicalFeed.where(tenant_id:  task[:tenant_id].to_s,
-                                                                                 repository: feed[:repository]).first.checkpoint_for(task_id: task[:id])
+            _, matching = Legion::Extensions::Github::Data::Model::GithubTechnicalFeed.where(
+              tenant_id: task[:tenant_id].to_s, repository: feed[:repository]
+            ).first.checkpoint_for(task_id: task[:id])
             { event: matching, reason: :superseded }
           end
 

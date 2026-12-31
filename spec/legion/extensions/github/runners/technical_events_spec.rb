@@ -12,7 +12,7 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
   let(:registered) { Legion::Data::Model::Runner.create(extension_id: extension.id, name: 'technical_events', namespace: described_class.name) }
   let(:function) { Legion::Data::Model::Function.create(runner_id: registered.id, name: 'collect') }
   let(:task) { new_task }
-  let(:feed) { Legion::Data::Model::Github::GithubTechnicalFeed }
+  let(:feed) { Legion::Extensions::Github::Data::Model::GithubTechnicalFeed }
   let(:head_sha) { 'a' * 40 }
   let(:merge_sha) { 'b' * 40 }
   let(:date) { Time.utc(2026, 1, 2) }
@@ -54,6 +54,20 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
     definition = described_class.definition_for(:collect)
     expect(definition).to include(remote_invocable: true, mcp_exposed: false, conditional_skip: :queued)
     expect(definition.fetch(:outputs).select { |_, fields| fields[:persist] }.keys).to match_array(%i[success repository events])
+  end
+
+  it 'reads the original receipt from its extension-owned table without fetching or replacing the row' do
+    event = { event_id: 'retained-event' }
+    checkpoint = { issues: { after: 'retained-cursor' } }
+    saved = feed.create(tenant_id: '', repository: repository, generation: 7, checkpoint: Legion::JSON.dump(checkpoint),
+                        pending_task_id: task.id, pending: Legion::JSON.dump({ event: event, checkpoint: checkpoint }))
+    original = saved.values.dup
+    Legion::Data::Models.bind_model(model: feed)
+
+    expect(feed.table_name).to eq(:github_technical_feeds)
+    expect(collect).to eq(success: true, repository: repository, events: [event])
+    expect(feed[saved.id].values).to eq(original)
+    expect(requests).to be_empty
   end
 
   it 'uses a disabled feed with exactly the five initial repositories' do

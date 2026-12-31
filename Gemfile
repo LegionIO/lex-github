@@ -11,9 +11,9 @@ group :test do
   # Native disposable extension-fixture API; runtime requirements stay in the gemspec.
   data_sdk = File.expand_path('.ci-dependencies/legion-data', __dir__)
   if File.directory?(data_sdk)
-    gem 'legion-data', '>= 1.11.24', path: data_sdk
+    gem 'legion-data', '>= 1.11.26', path: data_sdk
   else
-    gem 'legion-data', '>= 1.11.24'
+    gem 'legion-data', '>= 1.11.26'
   end
   gem 'legionio', '>= 1.9.52'
   gem 'rake'

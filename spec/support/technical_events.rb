@@ -14,14 +14,18 @@ module TechnicalEventsFixture
         local: { enabled: false }, cache: { static_cache: false, auto_enable: false },
         migrations: { auto_migrate: true }, models: { autoload: true, continue_on_load_fail: false }
       }
-      Legion::Settings.with_overlay(data: config) do
+      original = Legion::Settings.loader.settings[:data]
+      Legion::Settings.loader.settings[:data] = original.merge(config)
+      begin
         Legion::Data.setup_global
         root = File.expand_path('../../lib/legion/extensions/github/data', __dir__)
         Legion::Data::Migration.migrate_extension(path: File.join(root, 'migrations'), namespace: 'Legion::Extensions::Github', name: 'github')
-        Legion::Data::Models.load_extension(path: File.join(root, 'models'), namespace: 'Legion::Data::Model::Github')
+        require 'legion/extensions/github/data/models/github_technical_feed'
+        Legion::Data::Models.bind_model(model: Legion::Extensions::Github::Data::Model::GithubTechnicalFeed)
         yield
       ensure
         Legion::Data.shutdown
+        Legion::Settings.loader.settings[:data] = original
       end
     end
   end

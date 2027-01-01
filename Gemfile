@@ -23,7 +23,6 @@ group :test do
   else
     gem 'legionio', '= 1.9.52'
   end
-  gem 'lex-scheduler', '>= 0.4.8'
   gem 'rake'
   gem 'rspec'
   gem 'rspec_junit_formatter'

@@ -7,10 +7,11 @@ module Legion
   module Extensions
     module Github
       module Helpers
-        # Read retained collection intents. Scheduler remains the executing
-        # recovery owner until native submission can retain the original root.
+        # Classify retained GitHub source receipts without taking ownership of
+        # Scheduler occurrence mechanics or fabricating a replacement task.
         module CollectorRecovery
           COLLECTOR_NAMESPACE = 'Legion::Extensions::Github::Runners::TechnicalEvents'
+          HELD_DISPOSITIONS = %i[held unsubmitted].freeze
 
           def recover_collector_intents(limit:, **)
             policy = collector_recovery_settings(limit: limit)
@@ -20,20 +21,15 @@ module Legion
 
             collector_readers
             now = Time.now
-            records = collector_resolve_incomplete(limit: policy[:batch_size], now: now, grace: policy[:grace_seconds])
-            operations = records.map { |admission| collector_classify_admission(admission: admission) }
-            remaining = policy[:batch_size] - operations.size
-            if remaining.positive?
-              published = Legion::Extensions::Scheduler::Data::Model::ScheduleCollectorRecovery.where(status: 'published')
-                                                                                               .order(:id).limit(remaining).all
-              operations.concat(published.map { |admission| collector_classify_admission(admission: admission) })
+            operations = collector_pending_feeds(limit: policy[:batch_size]).map do |feed|
+              collector_classify_pending_feed(feed: feed)
             end
             remaining = policy[:batch_size] - operations.size
             if remaining.positive?
               operations.concat(collector_stalled_intents(policy: policy, now: now, limit: remaining,
-                                                          seen: operations.map { |row| row[:task_id] }))
+                                                          seen: operations.filter_map { |row| row[:task_id] }))
             end
-            result.merge(inspected: operations.size, operations: operations, reason: :native_recovery_submission_unavailable)
+            result.merge(inspected: operations.size, operations: operations, reason: collector_result_reason(operations: operations))
           rescue LoadError, Sequel::Error => e
             handle_exception(e, level: :warn, operation: :inspect_collector_recovery)
             { success: false, status: :held, inspected: 0, recovered: 0, operations: [], reason: :collector_schema_unavailable }
@@ -53,102 +49,69 @@ module Legion
           end
 
           def collector_readers(**)
-            gem 'lex-scheduler', '>= 0.4.7'
-            require 'legion/extensions/scheduler/data/models/schedule'
-            require 'legion/extensions/scheduler/data/models/schedule_occurrence'
-            require 'legion/extensions/scheduler/data/models/schedule_collector_recovery'
             require 'legion/extensions/github/data/models/github_technical_feed'
-            [Legion::Data::Model::Task, Legion::Extensions::Scheduler::Data::Model::Schedule,
-             Legion::Extensions::Scheduler::Data::Model::ScheduleOccurrence,
-             Legion::Extensions::Scheduler::Data::Model::ScheduleCollectorRecovery,
-             Legion::Extensions::Github::Data::Model::GithubTechnicalFeed].each do |model|
+            [Legion::Data::Model::Task, Legion::Extensions::Github::Data::Model::GithubTechnicalFeed].each do |model|
               Legion::Data::Models.validate_shared_binding!(model: model)
             end
           end
 
-          def collector_resolve_incomplete(limit:, now:, grace:, **)
-            Legion::Extensions::Scheduler::Data::Model::ScheduleCollectorRecovery
-              .where(status: %w[admitted publishing unknown]).where(Sequel[:admitted_at] <= now - grace).order(:id).limit(limit).all
+          def collector_pending_feeds(limit:, **)
+            Legion::Extensions::Github::Data::Model::GithubTechnicalFeed.exclude(pending_task_id: nil).order(:id).limit(limit).all
           end
 
-          def collector_classify_admission(admission:, **)
-            result = admission.values.slice(:task_id, :schedule_id, :occurrence_id).merge(admission_id: admission.id)
-            task = Legion::Data::Model::Task[admission[:task_id]]
-            occurrence = Legion::Extensions::Scheduler::Data::Model::ScheduleOccurrence[admission[:occurrence_id]]
-            schedule = Legion::Extensions::Scheduler::Data::Model::Schedule[admission[:schedule_id]]
-            receipt = collector_json(value: admission[:publication_result])
-            result[:receipt] = receipt if receipt
-            return result.merge(disposition: :unknown, reason: :original_identity_unavailable) unless task && occurrence && schedule
-            unless collector_identity?(task: task, occurrence: occurrence, schedule: schedule, envelope: collector_json(value: admission[:envelope]),
-                                       require_active: admission[:status] == 'admitted')
-              return result.merge(disposition: :unknown, reason: :original_identity_unavailable)
+          def collector_classify_pending_feed(feed:, **)
+            result = { repository: feed[:repository], task_id: feed[:pending_task_id] }
+            task = Legion::Data::Model::Task[feed[:pending_task_id]]
+            return result.merge(disposition: :unknown, reason: :original_identity_unavailable) unless collector_pending_task?(task: task, feed: feed)
+            if Legion::Data::Model::Task::TERMINAL_STATUSES.include?(task[:status]) && task[:status] != 'task.completed'
+              return result.merge(disposition: :unknown,
+                                  reason:      :pending_source_terminal)
             end
-            unless collector_admission_identity?(task: task, admission: admission, occurrence: occurrence)
-              return result.merge(disposition: :unknown, reason: :original_identity_conflict)
-            end
+            return result.merge(disposition: :held, reason: :retained_root_resume_unavailable) unless task[:status] == 'task.completed'
 
-            result.merge(collector_publication_disposition(admission: admission, task: task, receipt: receipt))
+            checkpoint, = feed.checkpoint_for(task_id: nil)
+            return result.merge(disposition: :unknown, reason: :source_receipt_unavailable) unless checkpoint.is_a?(Hash)
+
+            result.merge(disposition: :acknowledged, reason: :source_receipt_committed)
+          rescue Legion::Extensions::Github::Error, Legion::JSON::ParseError => e
+            handle_exception(e, level: :warn, operation: :classify_collector_feed, task_id: feed[:pending_task_id])
+            result.merge(disposition: :unknown, reason: :source_receipt_invalid)
           end
 
-          def collector_admission_identity?(task:, admission:, occurrence:, **)
-            original = collector_json(value: admission[:original_task])
-            original && %i[id function_id function_args tenant_id status].all? { |field| original.key?(field) } &&
-              original.except(:status).all? { |field, value| task[field] == value } && task[:payload] == admission[:envelope] &&
-              collector_original_occurrence?(admission: admission, occurrence: occurrence)
-          end
+          def collector_pending_task?(task:, feed:, **)
+            return false unless task && task[:id] == feed[:pending_task_id] && task[:tenant_id].to_s == feed[:tenant_id]
 
-          def collector_publication_disposition(admission:, task:, receipt:, **)
-            return { disposition: :accepted } if admission[:status] == 'published' && receipt&.[](:accepted) == true
-            if %w[publishing unknown].include?(admission[:status]) || admission[:publication_started_at] || receipt
-              return { disposition: :unknown, reason: :publication_unknown }
-            end
-            return { disposition: :unknown, reason: :original_task_changed } unless collector_untouched_task?(task: task.values)
-
-            disposition = collector_saved_reply_for?(task: task.values) ? :saved_reply : :unsubmitted
-            { disposition: disposition, reason: :native_recovery_submission_unavailable }
+            args = collector_json(value: task[:function_args])
+            args && args[:repository] == feed[:repository] && collector_source_task?(task: task, args: args)
           end
 
           def collector_stalled_intents(policy:, now:, limit:, seen:, **)
-            runners = Legion::Data::Model::Runner.where(namespace: COLLECTOR_NAMESPACE).select(:id)
-            functions = Legion::Data::Model::Function.where(runner_id: runners, name: 'collect').select(:id)
-            schedules = Legion::Extensions::Scheduler::Data::Model::Schedule.where(function_id: functions, active: true,
-                                                                                   overlap_policy: 'allow_one_stale').select(:id)
+            function_ids = collector_function_ids
+            return [] if function_ids.empty?
+
             window = (now - policy[:max_age_seconds])..(now - policy[:grace_seconds])
-            slots = Legion::Extensions::Scheduler::Data::Model::ScheduleOccurrence.where(schedule_id: schedules, completed_at: nil)
-                                                                                  .where(recorded_at: window)
-                                                                                  .exclude(task_id: seen).order(:id).limit(limit)
-            slots.filter_map do |occurrence|
-              task = Legion::Data::Model::Task.where(id: occurrence[:task_id], status: 'task.queued', cancelled_at: nil, parent_id: nil).first
-              next unless task && task[:created] >= now - policy[:max_age_seconds]
+            tasks = Legion::Data::Model::Task.where(function_id: function_ids, status: 'task.queued', cancelled_at: nil, parent_id: nil)
+                                             .where(created: window).order(:created, :id).limit(limit).all
+            tasks.filter_map do |task|
+              next if seen.include?(task.id)
               next unless collector_untouched_task?(task: task.values)
-              next if Legion::Extensions::Scheduler::Data::Model::ScheduleCollectorRecovery.where(task_id: task.id).any?
 
-              schedule = Legion::Extensions::Scheduler::Data::Model::Schedule[occurrence[:schedule_id]]
-              next unless collector_identity?(task: task, occurrence: occurrence, schedule: schedule, envelope: collector_json(value: task[:payload]))
+              args = collector_json(value: task[:function_args])
+              envelope = collector_json(value: task[:payload])
+              next unless args && collector_source_task?(task: task, args: args)
+              next unless collector_scheduled_origin?(task: task, envelope: envelope)
+              next if collector_saved_reply_for?(task: task.values)
 
-              { task_id: task.id, schedule_id: schedule.id, occurrence_id: occurrence.id,
-                disposition: collector_saved_reply_for?(task: task.values) ? :saved_reply : :unsubmitted,
-                reason: :native_recovery_submission_unavailable }
+              { task_id: task.id, repository: args[:repository], disposition: :unsubmitted, reason: :retained_root_resume_unavailable }
             end
           end
 
-          def collector_identity?(task:, occurrence:, schedule:, envelope:, require_active: true, **)
-            collector_envelope_identity?(task: task, occurrence: occurrence, schedule: schedule, envelope: envelope, require_active: require_active) &&
-              collector_registration?(task: task, envelope: envelope, require_active: require_active) &&
-              collector_arguments?(task: task, schedule: schedule, envelope: envelope, require_active: require_active)
+          def collector_function_ids(**)
+            runners = Legion::Data::Model::Runner.where(namespace: COLLECTOR_NAMESPACE).select(:id)
+            Legion::Data::Model::Function.where(runner_id: runners, name: 'collect').select_map(:id)
           end
 
-          def collector_envelope_identity?(task:, occurrence:, schedule:, envelope:, require_active:, **)
-            return false unless envelope.is_a?(Hash) && occurrence[:task_id] == task.id && occurrence[:schedule_id] == schedule.id
-            return false unless envelope.values_at(:schedule_id, :occurrence_id) == [schedule.id, occurrence.id]
-            return false unless envelope.values_at(:runner_class, :function, :function_id) == [COLLECTOR_NAMESPACE, 'collect', task[:function_id]]
-            return true unless require_active
-
-            schedule[:active] && schedule[:overlap_policy] == 'allow_one_stale' && envelope[:definition_version] == schedule[:definition_version] &&
-              task[:function_id] == schedule[:function_id] && !schedule[:transformation] && !envelope.key?(:transformation)
-          end
-
-          def collector_registration?(task:, envelope:, require_active:, **)
+          def collector_source_task?(task:, args:, **)
             function = task.function
             runner = function&.runner
             owner = runner&.extension
@@ -156,31 +119,22 @@ module Legion
 
             actual = [function[:name], runner[:namespace], runner[:routing_key], owner[:exchange], owner[:name], owner[:namespace]]
             expected = ['collect', COLLECTOR_NAMESPACE, 'lex.github.runners.technical_events', 'lex.github', 'github', 'Legion::Extensions::Github']
-            return false unless actual == expected
-            return false unless [function, runner, owner].all? do |row|
-              (!require_active || row[:active]) && (row[:tenant_id].nil? || row[:tenant_id] == task[:tenant_id])
-            end
-
-            route = "#{runner[:routing_key]}.collect"
-            envelope.values_at(:routing_key, :runner_routing_key) == [route, route]
+            actual == expected && args[:repository].is_a?(String) &&
+              Legion::Extensions::Github.technical_repositories(policy: settings[:technical_events]).include?(args[:repository])
           end
 
-          def collector_arguments?(task:, schedule:, envelope:, require_active:, **)
-            args = collector_json(value: task[:function_args])
-            return false unless args && args == envelope[:args]
-            return false if require_active && args != collector_json(value: schedule[:payload])
+          def collector_scheduled_origin?(task:, envelope:, **)
+            return false unless envelope.is_a?(Hash) && envelope[:function_id] == task[:function_id]
+            return false unless envelope.values_at(:runner_class, :function) == [COLLECTOR_NAMESPACE, 'collect']
 
-            Legion::Extensions::Github.technical_repositories(policy: settings[:technical_events]).include?(args[:repository])
+            envelope.values_at(:schedule_id, :occurrence_id).all? { |id| id.is_a?(Integer) && id.positive? }
           end
 
-          def collector_original_occurrence?(admission:, occurrence:, **)
-            original = collector_json(value: admission[:original_occurrence])
-            return false unless original && %i[slot_id slot_schedule_id].all? { |field| original.key?(field) }
+          def collector_result_reason(operations:, **)
+            return :retained_root_resume_unavailable if operations.any? { |operation| HELD_DISPOSITIONS.include?(operation[:disposition]) }
+            return :recovery_identity_unknown if operations.any? { |operation| operation[:disposition] == :unknown }
 
-            current = { slot_id: occurrence.id, slot_schedule_id: occurrence[:schedule_id], slot_occurrence_key: occurrence[:occurrence_key],
-                        slot_scheduled_at: occurrence[:scheduled_at], slot_recorded_at: occurrence[:recorded_at] }
-            current = json_load(json_dump(current))
-            original.except(:slot_status, :slot_delivered_at).all? { |field, value| current[field] == value }
+            :no_pending_recovery
           end
 
           def collector_untouched_task?(task:, **)
@@ -198,6 +152,7 @@ module Legion
           end
 
           def collector_json(value:, **)
+            return value if value.is_a?(Hash)
             return unless value.is_a?(String)
 
             parsed = json_load(value)

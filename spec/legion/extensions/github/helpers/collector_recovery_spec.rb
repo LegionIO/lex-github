@@ -1,77 +1,86 @@
 # frozen_string_literal: true
 
-require 'support/github_workflow'
+require 'support/technical_events'
 
 RSpec.describe 'GitHub collector recovery classification' do
-  include GithubWorkflowFixture
+  include TechnicalEventsFixture
 
-  around { |example| GithubWorkflowFixture.with_data { example.run } }
+  around { |example| TechnicalEventsFixture.with_data { example.run } }
 
-  let(:runner) { Legion::Extensions::Github::Runners::TechnicalEvents }
+  let(:runner) { Object.new.extend(Legion::Extensions::Github::Runners::TechnicalEvents) }
   let(:repository) { 'LegionIO/legion-data' }
+  let(:policy) { Legion::Extensions::Github.default_settings.fetch(:technical_events).merge(enabled: true) }
+  let(:feed) { Legion::Extensions::Github::Data::Model::GithubTechnicalFeed }
   let!(:source) do
-    workflow_function(extension: 'github', namespace: 'Legion::Extensions::Github::Runners::TechnicalEvents',
-                      runner: 'technical_events', function: 'collect')
+    owner = Legion::Data::Model::Extension.where(namespace: 'Legion::Extensions::Github').first
+    owner.update(exchange: 'lex.github', active: true)
+    registered = Legion::Data::Model::Runner.create(extension_id: owner.id, name: 'technical_events',
+                                                    namespace: 'Legion::Extensions::Github::Runners::TechnicalEvents',
+                                                    routing_key: 'lex.github.runners.technical_events', active: true)
+    Legion::Data::Model::Function.create(runner_id: registered.id, name: 'collect', active: true, remote_invocable: true)
   end
 
-  def retained_intent(status:, admitted: true, **)
-    at = Time.now - 1200
-    schedule = Legion::Extensions::Scheduler::Data::Model::Schedule.create(name: "retained/#{status}", function_id: source.id,
-                                                                           interval: 120, active: true, definition_version: 1,
-                                                                           interval_basis: 'scheduled', overlap_policy: 'allow_one_stale',
-                                                                           misfire_policy: 'coalesce', payload: Legion::JSON.dump({ repository: repository }),
-                                                                           context: Legion::JSON.dump({}))
-    task = Legion::Data::Model::Task.create(function_id: source.id, function_args: Legion::JSON.dump({ repository: repository }),
-                                            status: 'task.queued', created: at, tenant_id: nil)
-    occurrence = Legion::Extensions::Scheduler::Data::Model::ScheduleOccurrence.create(
-      schedule_id: schedule.id, task_id: task.id, occurrence_key: "retained/#{status}", scheduled_at: at, recorded_at: at, status: 'recorded'
-    )
+  before do
+    allow(runner).to receive_messages(settings:        { technical_events:   policy,
+                                                         collector_recovery: Legion::Extensions::Github.default_settings[:collector_recovery] },
+                                      data_connected?: true)
+  end
+
+  def scheduled_source_task(repository: self.repository, status: 'task.queued', tenant: nil, results: nil, **)
     envelope = { function_id: source.id, function: 'collect', runner_class: 'Legion::Extensions::Github::Runners::TechnicalEvents',
-                 args: { repository: repository }, schedule_id: schedule.id, occurrence_id: occurrence.id, definition_version: 1,
-                 routing_key: 'lex.github.runners.technical_events.collect', runner_routing_key: 'lex.github.runners.technical_events.collect' }
-    Legion::Data::Model::Task.where(id: task.id).update(payload: Legion::JSON.dump(envelope))
-    task.refresh
-    return task unless admitted
-
-    Legion::Extensions::Scheduler::Data::Model::ScheduleCollectorRecovery.create(
-      task_id: task.id, schedule_id: schedule.id, occurrence_id: occurrence.id,
-      original_task: Legion::JSON.dump(task.values.slice(:id, :function_id, :function_args, :tenant_id, :status)),
-      original_occurrence: Legion::JSON.dump({ slot_id: occurrence.id, slot_schedule_id: schedule.id }),
-      envelope: task[:payload], status: status, reply_mode: 'republish', admitted_at: at,
-      publication_started_at: status == 'admitted' ? nil : at,
-      publication_result: status == 'published' ? Legion::JSON.dump({ accepted: true, status: 'confirmed' }) : nil
-    )
+                 schedule_id: 11, occurrence_id: 19 }
+    Legion::Data::Model::Task.create(function_id: source.id, function_args: Legion::JSON.dump({ repository: repository }),
+                                     payload: Legion::JSON.dump(envelope), status: status, tenant_id: tenant,
+                                     results: results, created: Time.now - 1200)
   end
 
-  it 'holds uncertain publication under its original identity and enforces the configured batch cap' do
-    first = retained_intent(status: 'publishing')
-    retained_intent(status: 'admitted')
-    policy = Legion::Settings[:extensions][:github]
-    allow(runner).to receive(:settings).and_return(policy.merge(collector_recovery: policy[:collector_recovery].merge(batch_size: 1)))
-    before = Legion::Extensions::Scheduler::Data::Model::ScheduleCollectorRecovery.order(:id).map(&:values)
-    report = runner.recover_collectors(limit: 100)
-    expect(report[:operations]).to contain_exactly(include(task_id: first[:task_id], occurrence_id: first[:occurrence_id], disposition: :unknown))
-    expect(report[:recovered]).to eq(0)
-    expect(Legion::Extensions::Scheduler::Data::Model::ScheduleCollectorRecovery.order(:id).map(&:values)).to eq(before)
+  def pending_feed(task:, event: { event_id: 'retained-event', revision: 'a' * 40 }, **)
+    feed.create(tenant_id: task[:tenant_id].to_s, repository: repository, pending_task_id: task.id,
+                pending: Legion::JSON.dump({ event: event, checkpoint: {} }), checkpoint: Legion::JSON.dump({}))
   end
 
-  it 'returns a retained accepted publication without creating or resending work' do
-    admission = retained_intent(status: 'published')
-    before = [Legion::Data::Model::Task.count, Legion::Extensions::Scheduler::Data::Model::ScheduleOccurrence.count, admission.values.dup]
+  it 'holds a nonterminal pending source without replacing its retained identity' do
+    task = scheduled_source_task
+    retained = pending_feed(task: task)
+    before = [task.values.dup, retained.values.dup, Legion::Data::Model::Task.count]
+
     report = runner.recover_collectors(limit: 1)
-    expect(report[:operations]).to include(include(task_id: admission[:task_id], disposition: :accepted, receipt: { accepted: true, status: 'confirmed' }))
-    expect([Legion::Data::Model::Task.count, Legion::Extensions::Scheduler::Data::Model::ScheduleOccurrence.count, admission.refresh.values]).to eq(before)
-    admission.update(original_occurrence: Legion::JSON.dump({}))
-    expect(runner.recover_collectors(limit: 1)[:operations]).to include(include(task_id: admission[:task_id], disposition: :unknown,
-                                                                                reason: :original_identity_conflict))
+
+    expect(report).to include(status: :held, recovered: 0, reason: :retained_root_resume_unavailable)
+    expect(report[:operations]).to contain_exactly(include(task_id: task.id, disposition: :held, reason: :retained_root_resume_unavailable))
+    expect([task.refresh.values, retained.refresh.values, Legion::Data::Model::Task.count]).to eq(before)
   end
 
-  it 'classifies a stalled original without creating an admission, task or replacement occurrence' do
-    task = retained_intent(status: 'unsubmitted', admitted: false)
-    before = [task.values.dup, Legion::Extensions::Scheduler::Data::Model::ScheduleOccurrence.order(:id).map(&:values)]
+  it 'acknowledges a committed owned source receipt without sending another task' do
+    event = { event_id: 'retained-event', revision: 'a' * 40 }
+    result = { success: true, repository: repository, events: [event] }
+    task = scheduled_source_task(status: 'task.completed', results: Legion::JSON.dump(result))
+    retained = pending_feed(task: task, event: event)
+    before = [task.values.dup, retained.values.dup, Legion::Data::Model::Task.count]
+
     report = runner.recover_collectors(limit: 1)
-    expect(report[:operations]).to include(include(task_id: task.id, disposition: :unsubmitted, reason: :native_recovery_submission_unavailable))
-    expect(Legion::Extensions::Scheduler::Data::Model::ScheduleCollectorRecovery.count).to eq(0)
-    expect([task.refresh.values, Legion::Extensions::Scheduler::Data::Model::ScheduleOccurrence.order(:id).map(&:values)]).to eq(before)
+
+    expect(report[:operations]).to contain_exactly(include(task_id: task.id, disposition: :acknowledged,
+                                                           reason: :source_receipt_committed))
+    expect([task.refresh.values, retained.refresh.values, Legion::Data::Model::Task.count]).to eq(before)
+  end
+
+  it 'reports a stale scheduled source with no feed as held rather than creating a replacement task' do
+    task = scheduled_source_task
+    before = [task.values.dup, Legion::Data::Model::Task.count, feed.count]
+
+    report = runner.recover_collectors(limit: 1)
+
+    expect(report[:operations]).to contain_exactly(include(task_id: task.id, disposition: :unsubmitted,
+                                                           reason: :retained_root_resume_unavailable))
+    expect([task.refresh.values, Legion::Data::Model::Task.count, feed.count]).to eq(before)
+  end
+
+  it 'ignores a generic source task without a retained scheduled origin and rejects an invalid limit' do
+    Legion::Data::Model::Task.create(function_id: source.id, function_args: Legion::JSON.dump({ repository: repository }),
+                                     status: 'task.queued', created: Time.now - 1200)
+
+    expect(runner.recover_collectors(limit: 1)).to include(inspected: 0, operations: [], reason: :no_pending_recovery)
+    expect { runner.recover_collectors(limit: 0) }.to raise_error(ArgumentError)
   end
 end

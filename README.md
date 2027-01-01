@@ -326,64 +326,22 @@ retains its task. Older hosts can ignore the condition. Upgrade workers
 before relying on this protection. Neither the checkpoint nor a delayed
 response authorizes republishing a stored task.
 
-### Technical feed workflow receiver
-
-`Legion::Extensions::Github::Workflow::GithubEval` owns feed inspection,
-history and inactive proposals. Require
-`legion/extensions/github/workflow/github_eval` and use
-`new(mode: :status).call`, `new(mode: :history, limit: 20).call` or
-`new(mode: :enable, dry_run: true).call`. The call accepts an optional
-`expected_revision`, `chain_id` and exact `relationship_ids` selection.
-These reads use existing shared Data and registrations. They require native
-Host Manifest/Loader preview support and Scheduler 0.4.7 or later. An older
-development Host reports that support as unavailable; ordinary SDK operations
-retain their existing interfaces.
-
-Previews use the sole native Loader and Scheduler reconciliation operation.
-Their definition digest, prior revision, original IDs and conflicts remain
-visible. A legacy nil-chain edge remains held when the Loader cannot adopt its
-identity. Scheduler's existing refusal of a changed root context remains
-effective. A preview does not activate the proposed graph or schedules.
-Real enable reports the missing native bound-submission and consumer-readiness
-prerequisite. Disable uses the native owners for a converted graph and retains
-its IDs, schedule definitions and history. Unconverted edges remain unchanged.
-
-History keeps the latest poll separate from the last matching persisted Eval
-receipt. A quiet poll or mismatched repository/event/revision cannot replace
-that evaluation. Existing source checkpoint and pending-event acknowledgement
-semantics remain unchanged. Selected Synapse observation uses its public bounded
-history reader; absent or unavailable observation leaves ordinary history intact.
-
-The packaged `CLI::GithubEval` retains status, history, limit, enable, disable,
-dry-run, JSON, color and config-directory options. Its native library command
-declaration stays dormant while the Host owns `workflow github-eval`. The legacy
-`legion/workflow/github_eval` require keeps that Host definition until extraction.
-The receiver requires completed native shared-model binding. The current Host
-shared-connection helper opens a fresh connection without completing that binding,
-so fresh standalone invocation reports a binding conflict. Completion belongs to
-the generic Host CLI helper; an already initialized caller can use the receiver.
-
 ### Collector recovery receiver
 
 The existing TechnicalEvents subscription also declares `recover_collectors`.
-It classifies a bounded set of retained original task/occurrence/admission
-identities and returns them under `operations`. Accepted publication receipts
-remain accepted; uncertain publication remains unknown. Saved replies are matched
-by original tenant, repository and pending task. Native submission is unavailable
-at this receiver stage, so it reports the prerequisite and sends no work.
+It reads only GitHub's `GithubTechnicalFeed` rows and the retained generic source
+Task receipt. A completed source with its exact saved result is acknowledged. A
+nonterminal pending source remains held as
+`retained_root_resume_unavailable`; the runner never clears that feed, marks the
+old task complete, publishes a replacement or creates another task.
 
 Defaults are `collector_recovery: { enabled: true, grace_seconds: 600,
 max_age_seconds: 604800, batch_size: 5 }` under `extensions.github`. All windows
 and limits must be positive integers, with maximum age greater than grace.
-The configured batch size caps an explicitly supplied limit. Loading the package,
-inspecting status or previewing a definition starts no recovery timer.
-
-The existing Scheduler recovery hook and its configured values remain in place.
-At the coordinated handoff, explicitly migrate custom recovery values from
-`extensions.scheduler.collector_recovery` to the GitHub settings, qualify native
-submission using the same original identities, and reconcile the ordinary recovery
-schedule before removing that hook. This receiver does not change live settings,
-create admissions, reset checkpoints or activate that handoff.
+The configured batch size caps an explicitly supplied limit. A generic scheduler
+may invoke this registered GitHub runner through a fresh occurrence, but schedule
+identity and dispatch remain at their owners. The GitHub collector-to-Eval path is
+a Tasker-owned relationship; this gem neither installs nor invokes that link.
 
 ### Repositories
 - `list_repos`, `get_repo`, `create_repo`, `update_repo`, `delete_repo`, `list_branches`, `list_tags`

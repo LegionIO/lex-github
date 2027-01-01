@@ -23,7 +23,8 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
   around { |example| TechnicalEventsFixture.with_data { example.run } }
 
   before do
-    allow(runner).to receive_messages(settings: { technical_events: policy }, data_connected?: true)
+    allow(runner).to receive_messages(settings: { technical_events:   policy,
+                                                  collector_recovery: Legion::Extensions::Github.default_settings[:collector_recovery] }, data_connected?: true)
     allow(Legion::Extensions::Github::Client).to receive(:new).and_return(client)
     stubs = Faraday::Adapter::Test::Stubs.new
     stubs.post('/graphql') do |request|
@@ -49,11 +50,25 @@ RSpec.describe Legion::Extensions::Github::Runners::TechnicalEvents do
   end
 
   it 'declares the scheduled function and persistent output without exposing a tool' do
-    expect(described_class.public_instance_methods(false)).to eq([:collect])
+    expect(described_class.public_instance_methods(false)).to match_array(%i[collect recover_collectors])
     expect(described_class.methods(false) & Legion::Extensions::Github::Helpers::TechnicalPoll.public_instance_methods(false)).to be_empty
     definition = described_class.definition_for(:collect)
     expect(definition).to include(remote_invocable: true, mcp_exposed: false, conditional_skip: :queued)
     expect(definition.fetch(:outputs).select { |_, fields| fields[:persist] }.keys).to match_array(%i[success repository events])
+    expect(described_class.definition_for(:recover_collectors)).to include(remote_invocable: true, mcp_exposed: false)
+  end
+
+  it 'recognizes a saved reply only for the original tenant, repository and task' do
+    row = feed.create(tenant_id: '', repository: repository, pending_task_id: task.id,
+                      pending: Legion::JSON.dump({ event: { event_id: 'retained-event', revision: head_sha }, checkpoint: {} }))
+    before = row.values.dup
+    expect(runner.collector_saved_reply_for?(task: task.values)).to be(true)
+    expect(runner.collector_saved_reply_for?(task: task.values.merge(tenant_id: 'other'))).to be(false)
+    expect(runner.collector_saved_reply_for?(task: task.values.merge(id: task.id + 1))).to be(false)
+    expect(runner.collector_saved_reply_for?(task: task.values.merge(function_args: Legion::JSON.dump({ repository: 'LegionIO/LegionIO' })))).to be(false)
+    expect { runner.recover_collectors(limit: 0) }.to raise_error(ArgumentError)
+    expect(row.refresh.values).to eq(before)
+    expect(requests).to be_empty
   end
 
   it 'reads the original receipt from its extension-owned table without fetching or replacing the row' do

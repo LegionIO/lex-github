@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.22] - 2026-12-31
+
+### Added
+- Inspect technical feed workflows and exact evaluation history without requiring Synapse, with inactive native Loader and Scheduler previews.
+- Classify bounded retained collector recovery intents under their original identities without resubmitting work. Keep native submission and consumer readiness explicit before activation.
+- Package the GitHub evaluation CLI receiver and dormant Host command declaration while preserving the legacy require owner.
+
+### Changed
+- Require Data 1.11.26 for native shared model-binding validation. Preserve existing collector checkpoints, receipts and migrations.
+
 ## [0.3.21] - 2026-12-31
 
 ### Fixed

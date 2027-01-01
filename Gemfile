@@ -8,14 +8,22 @@ gemspec
 gem 'sqlite3', force_ruby_platform: RUBY_VERSION.start_with?('4.1.') && RUBY_PATCHLEVEL.negative?
 
 group :test do
-  # Native disposable extension-fixture API; runtime requirements stay in the gemspec.
-  data_sdk = File.expand_path('.ci-dependencies/legion-data', __dir__)
-  if File.directory?(data_sdk)
-    gem 'legion-data', '>= 1.11.26', path: data_sdk
+  host_sources = ['.ci-dependencies/legionio', '../../LegionIO'].map { |path| File.expand_path(path, __dir__) }
+  host_source = host_sources.find { |path| File.directory?(path) && File.file?(File.join(path, 'legionio.gemspec')) }
+  if host_source
+    gem 'legionio', '>= 1.9.52', path: host_source
+    # Existing approved Host test inputs; ordinary released-Host checks use RubyGems.
+    %w[
+      legion-llm legion-gaia lex-agentic-imagination lex-agentic-language lex-agentic-self lex-agentic-social
+      lex-coldstart lex-mind-growth
+    ].each do |name|
+      sdk = File.expand_path(".ci-dependencies/#{name}", __dir__)
+      gem name, path: sdk if File.directory?(sdk) && File.file?(File.join(sdk, "#{name}.gemspec"))
+    end
   else
-    gem 'legion-data', '>= 1.11.26'
+    gem 'legionio', '= 1.9.52'
   end
-  gem 'legionio', '>= 1.9.52'
+  gem 'lex-scheduler', '>= 0.4.8'
   gem 'rake'
   gem 'rspec'
   gem 'rspec_junit_formatter'

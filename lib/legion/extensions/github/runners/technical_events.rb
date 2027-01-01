@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'legion/extensions/github/helpers/technical_poll'
+require 'legion/extensions/github/helpers/collector_recovery'
 
 module Legion
   module Extensions
@@ -9,6 +10,7 @@ module Legion
         module TechnicalEvents
           include Legion::Extensions::Helpers::Lex
           include Legion::Extensions::Github::Helpers::TechnicalPoll
+          include Legion::Extensions::Github::Helpers::CollectorRecovery
           extend Legion::Extensions::Definitions
 
           definition :collect,
@@ -18,6 +20,17 @@ module Legion
                      outputs: { success: { type: :boolean, persist: true }, repository: { type: :string, persist: true },
                                 events: { type: :array, persist: true }, status: { type: :string }, reason: { type: :string },
                                 skip_if_queued: { type: :boolean } }
+
+          definition :recover_collectors,
+                     desc: 'Inspect bounded retained collection recovery intents without resubmitting work.',
+                     remote_invocable: true, mcp_exposed: false,
+                     inputs: { limit: { type: :integer, required: false } },
+                     outputs: { success: { type: :boolean }, status: { type: :symbol }, inspected: { type: :integer },
+                                recovered: { type: :integer }, operations: { type: :array }, reason: { type: :symbol } }
+
+          def recover_collectors(limit: settings[:collector_recovery][:batch_size], **)
+            recover_collector_intents(limit: limit)
+          end
 
           def collect(repository:, task_id: nil, **)
             policy = settings.fetch(:technical_events)

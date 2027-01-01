@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
+require 'legion/logging/helper'
+require 'legion/json'
 require 'legion/extensions/github/version'
+require 'legion/extensions/github/settings'
 require 'legion/extensions/github/errors'
 require 'legion/extensions/github/middleware/rate_limit'
 require 'legion/extensions/github/middleware/scope_probe'
@@ -50,7 +53,31 @@ require 'legion/extensions/github/cli/runner'
 module Legion
   module Extensions
     module Github
+      extend Legion::Logging::Helper
+
       extend Legion::Extensions::Core if Legion::Extensions.const_defined? :Core, false
+
+      # The scheduler needs a durable checkpoint. Other GitHub runners still
+      # run without Data and do not install this schema when polling is off.
+      def self.data_required?(**)
+        policy = settings[:technical_events]
+        policy.is_a?(Hash) && policy[:enabled] == true && policy[:only] == true
+      end
+
+      def self.data_migrations_available?(**)
+        settings[:technical_events]&.[](:enabled) == true
+      end
+
+      def self.runner_files(**)
+        policy = settings.fetch(:technical_events)
+        super().select do |file|
+          File.basename(file) == 'technical_events.rb' ? policy[:enabled] == true && data_connected? : policy[:only] != true
+        end
+      end
+
+      def self.mcp_tools?(**)
+        settings[:technical_events]&.[](:only) != true
+      end
 
       CLI_COMMANDS = {
         'auth' => {
@@ -79,13 +106,11 @@ module Legion
             { 'class'   => cmd[:class_name],
               'methods' => cmd[:methods].transform_values { |m| { 'desc' => m[:desc], 'args' => m[:args] } } }
           end
-          ::File.write(manifest_path, ::JSON.pretty_generate(
-                                        'gem' => 'lex-github', 'version' => VERSION,
-                                        'alias' => 'github', 'commands' => serialized
-                                      ))
+          ::File.write(manifest_path, json_pretty_generate('gem' => 'lex-github', 'version' => VERSION,
+                                                           'alias' => 'github', 'commands' => serialized))
         end
       rescue StandardError => e
-        warn "[lex-github] CLI manifest write skipped: #{e.message}" if ENV['LEGION_DEBUG']
+        handle_exception(e, level: :warn, operation: :github_cli_manifest)
       end
     end
   end

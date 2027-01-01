@@ -10,12 +10,12 @@ module Legion
     module Github
       module CLI
         module App
-          include Helpers::Client
-          include Github::App::Runners::Manifest
-          include Github::App::Runners::CredentialStore
+          include Legion::Extensions::Github::Helpers::Client
+          include Legion::Extensions::Github::App::Runners::Manifest
+          include Legion::Extensions::Github::App::Runners::CredentialStore
 
           def setup(name:, url:, webhook_url:, org: nil, callback_timeout: 300, **)
-            server = Helpers::CallbackServer.new
+            server = Legion::Extensions::Github::Helpers::CallbackServer.new
             server.start
             callback_url = server.redirect_uri
 

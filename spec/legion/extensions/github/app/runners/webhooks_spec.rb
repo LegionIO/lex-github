@@ -67,7 +67,7 @@ RSpec.describe Legion::Extensions::Github::App::Runners::Webhooks do
     before do
       allow(runner).to receive(:cache_connected?).and_return(false)
       allow(runner).to receive(:local_cache_connected?).and_return(false)
-      allow(runner).to receive(:safe_vault_get).and_return(nil)
+      allow(Legion::Crypt).to receive(:get).and_return(nil)
       allow(runner).to receive(:safe_settings_dig).and_return(nil)
     end
 
@@ -80,7 +80,7 @@ RSpec.describe Legion::Extensions::Github::App::Runners::Webhooks do
     end
 
     it 'includes vault app fingerprint when app_id is configured' do
-      allow(runner).to receive(:safe_vault_get).with('github/app/app_id').and_return('99999')
+      allow(Legion::Crypt).to receive(:get).with('github/app/app_id').and_return(value: '99999')
       fingerprints = runner.send(:resolve_known_fingerprints)
       expected_fp = runner.credential_fingerprint(auth_type: :app_installation, identifier: 'vault_app_99999')
       expect(fingerprints).to include(expected_fp)

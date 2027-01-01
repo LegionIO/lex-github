@@ -32,7 +32,8 @@ module Legion
 
             expires = begin
               Time.parse(entry[:expires_at].to_s)
-            rescue StandardError => _e
+            rescue StandardError => e
+              handle_exception(e, level: :warn, operation: :github_token_cache_fetch_token)
               nil
             end
             return nil if expires && expires < Time.now + TOKEN_BUFFER_SECONDS
@@ -59,13 +60,12 @@ module Legion
 
             reset = begin
               Time.parse(entry[:reset_at].to_s)
-            rescue StandardError => _e
+            rescue StandardError => e
+              handle_exception(e, level: :warn, operation: :github_token_cache_rate_limited)
               nil
             end
             reset.nil? || reset > Time.now
           end
-
-          private
 
           def token_cache_key(auth_type, installation_id)
             base = "github:token:#{auth_type}"

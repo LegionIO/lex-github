@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'legion/logging/helper'
+
 require 'securerandom'
 require 'rbconfig'
 require 'legion/extensions/github/oauth/runners/auth'
@@ -10,6 +12,8 @@ module Legion
     module Github
       module Helpers
         class BrowserAuth
+          include Legion::Logging::Helper
+
           DEFAULT_SCOPES = 'repo admin:org admin:repo_hook read:user'
 
           attr_reader :client_id, :client_secret, :scopes
@@ -18,10 +22,11 @@ module Legion
             @client_id = client_id
             @client_secret = client_secret
             @scopes = scopes
-            @auth = auth || Object.new.extend(OAuth::Runners::Auth)
+            @auth = auth || Object.new.extend(Legion::Extensions::Github::OAuth::Runners::Auth)
           end
 
           def authenticate
+            log.info 'operation=github_authenticate started=true'
             if gui_available?
               authenticate_browser
             else
@@ -47,8 +52,6 @@ module Legion
             system(cmd, url)
           end
 
-          private
-
           def host_os
             RbConfig::CONFIG['host_os']
           end
@@ -57,7 +60,7 @@ module Legion
             pkce = @auth.generate_pkce[:result]
             state = SecureRandom.hex(32)
 
-            server = CallbackServer.new
+            server = Legion::Extensions::Github::Helpers::CallbackServer.new
             server.start
             callback_uri = server.redirect_uri
 

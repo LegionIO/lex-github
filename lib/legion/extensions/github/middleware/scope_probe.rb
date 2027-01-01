@@ -21,9 +21,9 @@ module Legion
             info = { status: env.status, url: env.url.to_s, path: env.url.path }
 
             if [403, 404].include?(env.status)
-              @handler.on_scope_denied(info) if @handler.respond_to?(:on_scope_denied)
+              @handler.on_scope_denied(**info) if @handler.respond_to?(:on_scope_denied)
             elsif env.status >= 200 && env.status < 300
-              @handler.on_scope_authorized(info) if @handler.respond_to?(:on_scope_authorized)
+              @handler.on_scope_authorized(**info) if @handler.respond_to?(:on_scope_authorized)
             end
           end
         end

@@ -1,6 +1,8 @@
 # lib/legion/extensions/github/absorbers/webhook_setup.rb
 # frozen_string_literal: true
 
+require 'legion/logging/helper'
+
 module Legion
   module Extensions
     module Github
@@ -11,6 +13,8 @@ module Legion
         # Include this module in a class that also includes the GitHub runners
         # (RepositoryWebhooks, Labels).
         module WebhookSetup
+          include Legion::Logging::Helper
+
           FLEET_WEBHOOK_EVENTS = %w[issues pull_request].freeze
 
           FLEET_LABELS = [
@@ -71,6 +75,7 @@ module Legion
               labels_created: labels
             }
           rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_webhook_setup_setup_fleet_webhook)
             { success: false, error: e.message }
           end
 
@@ -78,9 +83,7 @@ module Legion
             FLEET_LABELS
           end
 
-          private
-
-          def ensure_fleet_labels(owner:, repo:)
+          def ensure_fleet_labels(owner:, repo:, **)
             created = []
             FLEET_LABELS.each do |label_def|
               create_label(

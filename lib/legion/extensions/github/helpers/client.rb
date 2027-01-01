@@ -1,6 +1,11 @@
 # frozen_string_literal: true
 
 require 'faraday'
+require 'English'
+require 'legion/crypt'
+require 'legion/json'
+require 'legion/json/helper'
+require 'legion/extensions/github/helpers/app_authentication'
 require 'legion/extensions/github/helpers/token_cache'
 require 'legion/extensions/github/helpers/scope_registry'
 require 'legion/extensions/github/middleware/credential_fallback'
@@ -10,6 +15,9 @@ module Legion
     module Github
       module Helpers
         module Client
+          include Legion::JSON::Helper
+          include Legion::Extensions::Github::Helpers::AppAuthentication
+
           include TokenCache
           include ScopeRegistry
 
@@ -21,16 +29,19 @@ module Legion
             resolve_gh_cli resolve_env
           ].freeze
 
-          def connection(owner: nil, repo: nil, api_url: 'https://api.github.com', token: nil, **_opts)
+          def connection(owner: nil, repo: nil, api_url: 'https://api.github.com', token: nil, json_decoder: nil, **)
             resolved = token ? { token: token } : resolve_credential(owner: owner, repo: repo)
             resolved_token = resolved&.dig(:token)
             @current_credential = resolved
             @skipped_fingerprints = []
+            source = token ? :explicit : resolved&.dig(:auth_type) || :unavailable
+            log.debug { "operation=github_connection source=#{source} scoped=#{!owner.nil?}" }
 
             Faraday.new(url: api_url) do |conn|
               conn.use :github_credential_fallback, resolver: self
-              conn.request :json
-              conn.response :json, content_type: /\bjson$/
+              conn.request :json, encoder: Legion::JSON
+              decoder = json_decoder ? { decoder: json_decoder } : { decoder: Legion::JSON, symbolize_keys: false }
+              conn.response :json, content_type: /\bjson$/, parser_options: decoder
               conn.response :github_rate_limit, handler: self
               conn.response :github_scope_probe, handler: self
               conn.headers['Accept'] = 'application/vnd.github+json'
@@ -39,7 +50,7 @@ module Legion
             end
           end
 
-          def resolve_next_credential(owner: nil, repo: nil)
+          def resolve_next_credential(owner: nil, repo: nil, **)
             fingerprint = @current_credential&.dig(:metadata, :credential_fingerprint)
             @skipped_fingerprints ||= []
             @skipped_fingerprints << fingerprint if fingerprint
@@ -69,14 +80,45 @@ module Legion
             CREDENTIAL_RESOLVERS.size
           end
 
-          def on_rate_limit(remaining:, reset_at:, status:, url:, **) # rubocop:disable Lint/UnusedMethodArgument
+          def current_user(token:, **)
+            connection(token: token).get('/user').body['login']
+          end
+
+          def settings_client_id
+            return nil unless defined?(Legion::Settings)
+
+            Legion::Settings.dig(:github, :oauth, :client_id) || Legion::Settings.dig(:github, :app, :client_id)
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_auth_settings_client_id)
+            nil
+          end
+
+          def settings_client_secret
+            return nil unless defined?(Legion::Settings)
+
+            Legion::Settings.dig(:github, :app, :client_secret)
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_auth_settings_client_secret)
+            nil
+          end
+
+          def settings_scopes
+            return nil unless defined?(Legion::Settings)
+
+            Legion::Settings.dig(:github, :oauth, :scopes)
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_auth_settings_scopes)
+            nil
+          end
+
+          def on_rate_limit(reset_at:, **)
             fingerprint = @current_credential&.dig(:metadata, :credential_fingerprint)
             return unless fingerprint
 
             mark_rate_limited(fingerprint: fingerprint, reset_at: reset_at)
           end
 
-          def on_scope_denied(status:, url:, path:, **) # rubocop:disable Lint/UnusedMethodArgument
+          def on_scope_denied(path:, **)
             fingerprint = @current_credential&.dig(:metadata, :credential_fingerprint)
             owner, repo = extract_owner_repo(path)
             return unless fingerprint && owner
@@ -84,7 +126,7 @@ module Legion
             register_scope(fingerprint: fingerprint, owner: owner, repo: repo, status: :denied)
           end
 
-          def on_scope_authorized(status:, url:, path:, **) # rubocop:disable Lint/UnusedMethodArgument
+          def on_scope_authorized(path:, **)
             fingerprint = @current_credential&.dig(:metadata, :credential_fingerprint)
             owner, repo = extract_owner_repo(path)
             return unless fingerprint && owner
@@ -92,7 +134,7 @@ module Legion
             register_scope(fingerprint: fingerprint, owner: owner, repo: repo, status: :authorized)
           end
 
-          def resolve_credential(owner: nil, repo: nil)
+          def resolve_credential(owner: nil, repo: nil, **)
             CREDENTIAL_RESOLVERS.each do |method|
               next unless respond_to?(method, true)
 
@@ -114,16 +156,18 @@ module Legion
           end
 
           def resolve_vault_delegated
-            return nil unless defined?(Legion::Crypt)
+            token_data = vault_get('oauth/delegated/token')
+            return nil unless token_data.is_a?(Hash)
 
-            token_data = vault_get('github/oauth/delegated/token')
-            return nil unless token_data&.dig('access_token')
+            token = token_data.fetch(:access_token) { token_data['access_token'] }
+            return nil unless token
 
             fp = credential_fingerprint(auth_type: :oauth_user, identifier: 'vault_delegated')
-            { token: token_data['access_token'], auth_type: :oauth_user,
-              expires_at: token_data['expires_at'],
+            { token: token, auth_type: :oauth_user,
+              expires_at: token_data.fetch(:expires_at) { token_data['expires_at'] },
               metadata: { source: :vault, credential_fingerprint: fp } }
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_client_resolve_vault_delegated)
             nil
           end
 
@@ -136,7 +180,8 @@ module Legion
             fp = credential_fingerprint(auth_type: :oauth_user, identifier: 'settings_delegated')
             { token: token, auth_type: :oauth_user,
               metadata: { source: :settings, credential_fingerprint: fp } }
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_client_resolve_settings_delegated)
             nil
           end
 
@@ -153,30 +198,20 @@ module Legion
             { token: token, auth_type: :app_installation,
               metadata: { source: :broker, credential_type: :installation_token,
                           credential_fingerprint: fp } }
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_client_resolve_broker_app)
             nil
           end
 
           def resolve_vault_app
-            return nil unless defined?(Legion::Crypt)
-
-            private_key = begin
-              vault_get('github/app/private_key')
-            rescue StandardError => _e
-              nil
-            end
+            private_key = vault_get('app/private_key')
+            private_key = private_key.fetch(:value) { private_key['value'] } if private_key.is_a?(Hash)
             return nil unless private_key
 
-            app_id = begin
-              vault_get('github/app/app_id')
-            rescue StandardError => _e
-              nil
-            end
-            installation_id = begin
-              vault_get('github/app/installation_id')
-            rescue StandardError => _e
-              nil
-            end
+            app_id = vault_get('app/app_id')
+            installation_id = vault_get('app/installation_id')
+            app_id = app_id.fetch(:value) { app_id['value'] } if app_id.is_a?(Hash)
+            installation_id = installation_id.fetch(:value) { installation_id['value'] } if installation_id.is_a?(Hash)
             return nil unless app_id && installation_id
 
             fp = credential_fingerprint(auth_type: :app_installation, identifier: "vault_app_#{app_id}")
@@ -189,7 +224,8 @@ module Legion
 
             expires_at = begin
               Time.parse(token_data['expires_at'])
-            rescue StandardError => _e
+            rescue StandardError => e
+              handle_exception(e, level: :warn, operation: :github_client_resolve_vault_app)
               Time.now + 3600
             end
             result = { token: token_data['token'], auth_type: :app_installation,
@@ -198,7 +234,8 @@ module Legion
                                    credential_fingerprint: fp } }
             store_token(**result)
             result
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_client_resolve_vault_app)
             nil
           end
 
@@ -207,7 +244,8 @@ module Legion
 
             app_id = begin
               Legion::Settings.dig(:github, :app, :app_id)
-            rescue StandardError => _e
+            rescue StandardError => e
+              handle_exception(e, level: :warn, operation: :github_client_resolve_settings_app)
               nil
             end
             return nil unless app_id
@@ -216,12 +254,14 @@ module Legion
 
             key_path = begin
               Legion::Settings.dig(:github, :app, :private_key_path)
-            rescue StandardError => _e
+            rescue StandardError => e
+              handle_exception(e, level: :warn, operation: :github_client_resolve_settings_app)
               nil
             end
             installation_id = begin
               Legion::Settings.dig(:github, :app, :installation_id)
-            rescue StandardError => _e
+            rescue StandardError => e
+              handle_exception(e, level: :warn, operation: :github_client_resolve_settings_app)
               nil
             end
             return nil unless key_path && installation_id
@@ -236,7 +276,8 @@ module Legion
 
             expires_at = begin
               Time.parse(token_data['expires_at'])
-            rescue StandardError => _e
+            rescue StandardError => e
+              handle_exception(e, level: :warn, operation: :github_client_resolve_settings_app)
               Time.now + 3600
             end
             result = { token: token_data['token'], auth_type: :app_installation,
@@ -245,19 +286,20 @@ module Legion
                                    credential_fingerprint: fp } }
             store_token(**result)
             result
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_client_resolve_settings_app)
             nil
           end
 
           def resolve_vault_pat
-            return nil unless defined?(Legion::Crypt)
-
-            token = vault_get('github/token')
+            token = vault_get('token')
+            token = token.fetch(:value) { token['value'] } if token.is_a?(Hash)
             return nil unless token
 
             fp = credential_fingerprint(auth_type: :pat, identifier: 'vault_pat')
             { token: token, auth_type: :pat, metadata: { source: :vault, credential_fingerprint: fp } }
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_client_resolve_vault_pat)
             nil
           end
 
@@ -269,7 +311,8 @@ module Legion
 
             fp = credential_fingerprint(auth_type: :pat, identifier: 'settings_pat')
             { token: token, auth_type: :pat, metadata: { source: :settings, credential_fingerprint: fp } }
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_client_resolve_settings_pat)
             nil
           end
 
@@ -287,16 +330,18 @@ module Legion
             cache_set('github:cli_token', result, ttl: 300) if cache_connected?
             local_cache_set('github:cli_token', result, ttl: 300) if local_cache_connected?
             result
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_client_resolve_gh_cli)
             nil
           end
 
           def gh_cli_token_output
             output = `gh auth token 2>/dev/null`.strip
-            return nil unless $?&.success? && !output.empty? # rubocop:disable Style/SpecialGlobalVars
+            return nil unless $CHILD_STATUS&.success? && !output.empty?
 
             output
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_client_gh_cli_token_output)
             nil
           end
 
@@ -308,7 +353,17 @@ module Legion
             { token: token, auth_type: :env, metadata: { source: :env, credential_fingerprint: fp } }
           end
 
-          private
+          def graphql_connection(owner: nil, repo: nil, **)
+            resolved = respond_to?(:resolve_credential, true) ? resolve_credential(owner: owner, repo: repo) : nil
+            resolved_token = resolved&.dig(:token)
+
+            Faraday.new(url: 'https://api.github.com') do |conn|
+              conn.request :json, encoder: Legion::JSON
+              conn.response :json, content_type: /\bjson$/, parser_options: { decoder: Legion::JSON, symbolize_keys: false }
+              conn.headers['Accept'] = 'application/vnd.github+json'
+              conn.headers['Authorization'] = "Bearer #{resolved_token}" if resolved_token
+            end
+          end
 
           def extract_owner_repo(path)
             match = path.match(%r{^/repos/([^/]+)/([^/]+)})
@@ -321,7 +376,8 @@ module Legion
             return true unless defined?(Legion::Settings)
 
             Legion::Settings.dig(:github, :credential_fallback) != false
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_client_credential_fallback)
             true
           end
         end

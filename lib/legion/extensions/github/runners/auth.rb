@@ -16,6 +16,19 @@ module Legion
           include Legion::Extensions::Github::App::Runners::CredentialStore
           include Legion::Extensions::Github::OAuth::Runners::Auth
 
+          # These existing interactive operations stay on the local daemon.
+          # A standalone SDK can load before the optional host definition DSL.
+          if Legion::Extensions.const_defined?(:Definitions, false)
+            extend Legion::Extensions::Definitions
+
+            definition :status, desc: 'Read local GitHub authentication status', remote_invocable: false, mcp_exposed: false,
+                                outputs: { result: { type: :hash } }
+            definition :login, desc: 'Run local interactive GitHub authentication', remote_invocable: false, mcp_exposed: false,
+                               inputs: { client_id: { type: :string }, scopes: { type: :string } }, outputs: { result: { type: :hash } }
+            definition :installations, desc: 'Read installations for the local GitHub credentials', remote_invocable: false, mcp_exposed: false,
+                                       outputs: { result: { type: :array } }
+          end
+
           def self.remote_invocable?
             false
           end
@@ -39,7 +52,7 @@ module Legion
               scopes = scopes_header&.split(',')&.map(&:strip)
               log.info("[lex-github] auth status: authenticated as #{user_info['login']} (#{cred[:auth_type]})")
             rescue StandardError => e
-              log.warn("[lex-github] auth status: credential found but /user request failed: #{e.message}")
+              handle_exception(e, level: :warn, operation: :github_auth_status)
             end
 
             { result: { authenticated: true, auth_type: cred[:auth_type],
@@ -56,7 +69,7 @@ module Legion
             log.info("[lex-github] auth login: starting OAuth flow with client_id=#{cid[0..7]}...")
 
             sc = scopes || settings_scopes
-            browser = Helpers::BrowserAuth.new(client_id: cid, scopes: sc)
+            browser = Legion::Extensions::Github::Helpers::BrowserAuth.new(client_id: cid, scopes: sc)
             result = browser.authenticate
 
             if result[:error]
@@ -68,7 +81,7 @@ module Legion
               user = begin
                 current_user(token: result[:result]['access_token'])
               rescue StandardError => e
-                log.warn("[lex-github] auth login: token obtained but /user lookup failed: #{e.message}")
+                handle_exception(e, level: :warn, operation: :github_auth_login)
                 'default'
               end
 
@@ -95,26 +108,6 @@ module Legion
           def installations(**)
             log.info('[lex-github] listing app installations')
             list_installations(**)
-          end
-
-          private
-
-          def current_user(token:)
-            connection(token: token).get('/user').body['login']
-          end
-
-          def settings_client_id
-            defined?(Legion::Settings) &&
-              (Legion::Settings.dig(:github, :oauth, :client_id) ||
-               Legion::Settings.dig(:github, :app, :client_id))
-          rescue StandardError => _e
-            nil
-          end
-
-          def settings_scopes
-            defined?(Legion::Settings) && Legion::Settings.dig(:github, :oauth, :scopes)
-          rescue StandardError => _e
-            nil
           end
 
           include Legion::Extensions::Helpers::Lex if Legion::Extensions.const_defined?(:Helpers, false) &&

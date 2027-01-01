@@ -118,7 +118,230 @@ client.verify_signature(payload: request.body.read, signature: request.env['HTTP
                         secret: 'webhook_secret')
 ```
 
+Factory issue intake requires `legion-transport >= 1.4.17` for native explicit-exchange routing.
+
+### Read current PR evidence locally
+
+`client.pull_request_evidence(owner:, repo:, pull_number:, expected_head_sha:)` reads the exact PR and full commit SHA through the configured native connection, including the Enterprise endpoint. It starts no job and makes no mutation. Existing cached PR reads keep their contract.
+
+A successful read returns `success: true, complete: true`, the observed head/target, native PR state/draft/review decision, typed check/status contexts with native requiredness, latest non-pending review states, and every review thread's resolved/outdated flags. It returns no actor identities, comment bodies, titles or diffs, and supplies no approval verdict. A missing rollup or native review decision remains `nil`. Completeness describes only the selected fetched facts: reported contexts do not inventory required checks that never reported. User-requested check contracts, measured quality and permission to merge remain separate.
+
+Each connection uses pages of 100 with at most 100 page requests, plus initial/closing identity reads. Each request retains configured timeouts or uses bounded connection/read limits of 10/30 seconds. Missing, truncated, detectably changing or inaccessible evidence returns `success: false, complete: false, reason:`; native transport exceptions propagate. The final read rechecks head and target. This is observed evidence over a read interval, not an atomic remote lock or permission to ship.
+
+## SDK and local operations
+
+The published SDK response envelopes and raw provider key formats remain
+compatible. Native Legion JSON handles serialization; collector and bounded
+PR evidence data remain symbol keyed. Global `github` credential/configuration
+inputs retain their existing location. Interactive authentication and App setup
+remain local daemon operations.
+
+Vault writes use the public Crypt KV API with the documented literal `github/...`
+keys. App scalar records retain their `value` field; OAuth records retain their
+existing hash fields and reads return the stored record. This release performs
+no secret migration or path fallback.
+
+The inherited App webhook poller has no established source identity or delivery
+contract. A repository name alone cannot identify a webhook's deliveries. A
+configured unsupported source reports an error; it does not choose a hook or
+substitute repository activity events. See [issue #12](https://github.com/LegionIO/lex-github/issues/12).
+
 ## Functions
+
+### Read-only technical events
+
+`Github::Runners::TechnicalEvents#collect` is an opt-in source for a scheduled
+LegionIO workflow. Each job reads one configured public LegionIO repository
+through the existing GitHub client with native `Legion::JSON` serialization and
+symbol-keyed collection data. Ordinary client responses keep their existing key
+format. It returns at most one open issue revision
+or merged pull request. It never starts a second workflow, creates a webhook,
+posts a comment, runs code from GitHub or invokes a model.
+
+For a dedicated collector, add the following to the host settings before boot.
+This profile keeps the GitHub App and OAuth management components out of
+discovery. The root GitHub extension then registers only the collection job
+and exposes no MCP tools.
+
+```json
+{
+  "extensions": {
+    "github": {
+      "app": { "enabled": false },
+      "o_auth": { "enabled": false },
+      "technical_events": {
+        "enabled": true,
+        "only": true,
+        "repositories": [
+          "LegionIO/LegionIO",
+          "LegionIO/legion-data",
+          "LegionIO/legion-transport",
+          "LegionIO/legion-settings",
+          "LegionIO/legion-llm"
+        ]
+      }
+    }
+  }
+}
+```
+
+Both `enabled` and `only` default to false. Existing installations keep their
+usual runners. Leave `only` false when adding the collector to a host that
+already uses the other GitHub runners. The five repositories above are the
+default list. An explicit list replaces it. Additional public LegionIO
+repositories require exact names. Patterns and self-improvement repositories
+are rejected.
+
+Use a credential from the normal client chain with read access to GitHub
+GraphQL for issues, pull requests, changed paths and checks. Supply no token or
+API URL in job arguments. After boot with Data connected, schedule
+`github/technical_events/collect` with one argument per schedule, for example
+`{"repository":"LegionIO/legion-data"}`. The installer can read the defaults
+with `require 'legion/extensions/github/settings'` and validate its repository
+list with `Legion::Extensions::Github.technical_repositories(policy: policy)`.
+The extension creates no schedules itself.
+
+| Setting under `technical_events` | Default | Effect |
+|---|---|---|
+| `interval_seconds` | 120 | Recommended interval for the scheduler installer |
+| `overlap_policy` | `allow_one_stale` | Let the installer allow one newer poll after a confirmed delivery remains untouched beyond the scheduler's grace period. Use `forbid` to wait for each prior poll |
+| `page_size` | 8 | Number of candidates per stream per poll, from 1 to 100 |
+| `file_pages` | 4 | Maximum pages of 100 paths per PR. Incomplete path lists are excluded |
+| `timeout_seconds` | 10 | Connection and response timeout for each request |
+| `check_delay_seconds` | 600 | Time after merge to let required checks settle |
+| `history_commits` | 12 | Number of most recent PR commits to examine, from 1 to 100 |
+| `history_episodes` | 8 | Maximum historical failure sequences to return, from 1 to 100 |
+| `refresh_every` | 4 | During a backlog, reserve every fourth poll for newer revisions. Minimum 2 |
+| `excluded_authors` | `[]` | Additional GitHub logins to omit |
+| `excluded_changes` | `[]` | Additional `owner/repo#number` references to omit, including unmarked local trials. Repository matching ignores case |
+| `origin_ttl_seconds` | 3600 | Lifetime in seconds of a local recheck for one legacy parent |
+
+The collector excludes bot accounts, generated branches, explicit generator
+declarations and direct GAIA or agentic work in titles, descriptions, labels,
+changed paths or the bounded commit window. It checks cross-issue references
+through the actual closing links. A client name or an ordinary deployment term
+alone does not identify a generated change.
+Only a public title, author login and association, canonical link, identity,
+revision and technical evidence enter the result. Issue text, diffs, comments,
+commit messages, check logs and credentials stay out of it. Treat the title as an external label.
+
+An event carries `origin_status` and a policy digest. `screened` means the
+collector found no exclusion in the inspected evidence. This cannot establish
+human authorship or identify an unmarked change hidden in ordinary files.
+Use explicit exclusions for known mixed work. Missing or truncated commit
+coverage, incomplete links or an assistant co-author declaration leave origin
+`unverified`. A passing head alone cannot clear this condition.
+
+### Review one older technical event
+
+On a host with the collector enabled, Data connected and the local cache
+available, an operator can check a saved event that predates origin fields.
+Use the completed **collector parent** in the configured tenant.
+
+```ruby
+client = Legion::Extensions::Github::Client.new
+result = client.recheck_technical_origin(parent_id: parent_id)
+result.slice(:success, :origin_status, :origin_reason)
+```
+
+The local client uses the stored repository and number. It queries one
+public issue or PR, reuses the bounded file and check readers and checks
+the original revision. An edited issue, changed head, altered check evidence
+or new exclusion cannot qualify. The client caches only digests, a timestamp
+and the decision. Repeating a current check uses that receipt. The eligibility
+period is one TTL. A second TTL allows an expired receipt to be distinguished
+from a cache miss. No scheduler cursor, task, signal or grade changes.
+
+Ordinary readers use the stored status or a matching local receipt without
+contacting GitHub. A missing, expired, changed or unavailable receipt leaves
+the legacy event unverified. A recheck cannot promote an explicitly
+unverified event. Use Eval 0.3.20 and Synapse 0.4.48 or later for origin-aware
+review. The collector has no runtime dependency on either.
+
+### Technical receipts
+
+The completed task persists `{success: true, repository:, events: [event]}`.
+The event ID combines the repository, kind, number and either the issue
+update time or the merge commit SHA. `closes` comes from GitHub's same-repository
+closing references. `checks` counts required pull-request workflow runs at the
+original head SHA. Scheduled runs and unrelated pushes cannot grade a merge.
+Missing, ambiguous, incomplete and skipped-only checks leave the result ungraded.
+
+`check_history` describes earlier required checks separately from the final
+grade. A recovery requires a later successful check on a different commit in
+the same workflow with the same name. A gap interrupts the sequence. Each PR
+still produces one event. The history reports the total and examined commit
+counts, whether the configured window truncated the evidence and whether
+observations were missing or ambiguous.
+
+`issue_links` records the observed state and reopening history of linked
+issues, including GitHub's latest closing event when available. A reference
+alone does not prove a fix. The collector checks linked issues for excluded
+work before returning a PR. It fetches no details for foreign links. Open
+issues include creation and reopening times without a check grade.
+
+The native extension model is
+`Legion::Extensions::Github::Data::Model::GithubTechnicalFeed`. Its migration creates
+`github_technical_feeds` with one checkpoint per tenant and repository.
+A subsequent job advances past a claimed revision only
+after the previous source task saved the matching receipt. Failure leaves the
+revision eligible for a later poll. New work can arrive while an older scan is
+still running. The periodic refresh reads a newer time range and preserves the
+existing cursor, so an old backlog can continue in later jobs. If the selected
+range has no eligible item the task
+returns `task.skipped`, so no downstream relationship starts.
+
+From 0.3.11 a delayed poll from the same schedule cannot consume another
+revision after a later scheduled poll has advanced the checkpoint. The
+collector reads the occurrence from the persisted task envelope. Runner
+arguments cannot override it. A retry of the same unfinished task receives
+its original event. A different poll waits for that task to finish, and a
+failure keeps the previous cursor available.
+
+For an interval schedule with `overlap_policy` set to `allow_one_stale`, the
+collector uses the host task helper to mark the original task running before
+calling GitHub. This distinguishes a slow read from an untouched delivery.
+The stored task owns the attempt and tenant. Older and ordinary schedules
+keep their existing lifecycle.
+
+Before saving a scheduled poll, the collector uses a native conditional
+model statement matching the original task snapshot and feed generation.
+Changes visible to that statement, including cancellation, tenant, occurrence
+or execution scope changes during the GitHub read, refuse the receipt. First
+insertion requires native conditional-insert support with an actual returned
+result; an unsupported adapter is reported before writing. No application
+transaction, row lock or lease surrounds the read or claim.
+
+A task change after the statement snapshot remains the host outcome writer's
+responsibility. Overlapping reads can still occur; a losing delivery reads the
+winning receipt, and only the exact completed original source task can
+acknowledge it. The checkpoint never authorizes a new send or a replacement
+occurrence.
+
+If a late copy cannot claim a poll and the original is still running, the
+collector reports `task.running` with no events. An untouched superseded poll
+reports `task.skipped` with `skip_if_queued`. A compatible host checks that
+condition again at the database write, so a worker that has since started
+retains its task. Older hosts can ignore the condition. Upgrade workers
+before relying on this protection. Neither the checkpoint nor a delayed
+response authorizes republishing a stored task.
+
+### Collector recovery receiver
+
+The existing TechnicalEvents subscription also declares `recover_collectors`.
+It reads only GitHub's `GithubTechnicalFeed` rows and the retained generic source
+Task receipt. A completed source with its exact saved result is acknowledged. A
+nonterminal pending source remains held as
+`retained_root_resume_unavailable`; the runner never clears that feed, marks the
+old task complete, publishes a replacement or creates another task.
+
+Defaults are `collector_recovery: { enabled: true, grace_seconds: 600,
+max_age_seconds: 604800, batch_size: 5 }` under `extensions.github`. All windows
+and limits must be positive integers, with maximum age greater than grace.
+The configured batch size caps an explicitly supplied limit. A generic scheduler
+may invoke this registered GitHub runner through a fresh occurrence, but schedule
+identity and dispatch remain at their owners. The GitHub collector-to-Eval path is
+a Tasker-owned relationship; this gem neither installs nor invokes that link.
 
 ### Repositories
 - `list_repos`, `get_repo`, `create_repo`, `update_repo`, `delete_repo`, `list_branches`, `list_tags`

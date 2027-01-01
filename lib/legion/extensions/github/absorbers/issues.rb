@@ -1,7 +1,10 @@
 # lib/legion/extensions/github/absorbers/issues.rb
 # frozen_string_literal: true
 
-require_relative 'helpers'
+require 'legion/logging/helper'
+require 'legion/cache/helper'
+require 'legion/json/helper'
+require 'legion/extensions/github/absorbers/helpers'
 
 module Legion
   module Extensions
@@ -13,16 +16,21 @@ module Legion
         # Filters: bot events, already-claimed issues (fleet labels), ignored
         # actions (closed, transferred, etc.).
         #
-        # Publishes normalized work items to the assessor queue via task chain.
+        # Publishes normalized work items to the configured task-chain entry.
         module Issues
           extend self
-          extend Helpers
+
+          extend Legion::Extensions::Github::Absorbers::Helpers
+          include Legion::Logging::Helper
+          include Legion::Cache::Helper
+          include Legion::JSON::Helper
 
           CACHE_TTL = 86_400 # 24 hours
 
           def description_max_bytes
             Legion::Settings.dig(:fleet, :work_item, :description_max_bytes) || 32_768
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_issues_description_max_bytes)
             32_768
           end
 
@@ -46,8 +54,8 @@ module Legion
             cache_set(cache_key, json_dump(payload), ttl: CACHE_TTL)
             work_item[:raw_payload_ref] = cache_key
 
-            # Publish to assessor via transport
-            publish_result = publish_to_assessor(work_item)
+            # Publish to the configured pipeline via transport
+            publish_result = publish_next(work_item)
 
             # Propagate publish failures — do not swallow
             return publish_result if publish_result.is_a?(Hash) && publish_result[:absorbed] == false
@@ -107,8 +115,6 @@ module Legion
             }
           end
 
-          private
-
           def default_config
             {
               priority:             :medium,
@@ -150,49 +156,71 @@ module Legion
             { drain_enabled: true, max_drain_rounds: 3, summarize_after: 2 }
           end
 
-          # Publish the normalized work item to the assessor's queue.
+          # Publish the normalized work item to the next pipeline hop.
           # Uses Legion::Transport::Messages::Task.
           #
           # generate_task_id returns a Hash { success:, task_id:, ... } — extract task_id.
-          # function: must be a String ('assess'), never a Symbol.
-          # Do NOT pass exchange: as String (broken until WS-00F lands).
+          # function and routing_key are Strings, never Symbols.
+          # exchange is non-nil only for explicitly routed pipelines (e.g. Factory).
           #
           # Propagates failures — returns { absorbed: false, reason: :publish_failed, ... }
-          def publish_to_assessor(work_item)
+          def publish_next(work_item)
             # Transport unavailable = lite mode / test environment. Not a publish failure; skip silently.
             return unless transport_connected? && defined?(Legion::Runner)
 
+            runner_class, function, routing_key, exchange = target_route
             result = Legion::Runner::Status.generate_task_id(
-              runner_class: 'Legion::Extensions::Assessor::Runners::Assessor',
-              function:     'assess'
+              runner_class: runner_class,
+              function:     function,
+              payload:      work_item
             )
             task_id = result&.dig(:task_id)
             raise 'Fleet: cannot create task record (is legion-data connected?)' if task_id.nil?
 
-            Legion::Transport::Messages::Task.new(
+            task_opts = {
               work_item:   work_item,
-              function:    'assess',
+              function:    function,
               task_id:     task_id,
               master_id:   task_id,
-              routing_key: 'lex.assessor.runners.assessor.assess'
-            ).publish
+              routing_key: routing_key
+            }
+            task_opts[:exchange] = exchange if exchange
+
+            publication = Legion::Transport::Messages::Task.new(**task_opts).publish
+            return publication unless publication.is_a?(Hash) && publication[:accepted] == false
+
+            { absorbed: false, reason: :publish_failed, publication_status: publication[:status], message: publication[:error] }
+          rescue NameError, TypeError, ArgumentError, FrozenError => e
+            raise e
           rescue StandardError => e
-            log.warn("Absorber publish failed: #{e.message}")
+            handle_exception(e, level: :warn, operation: :publish_github_work_item)
             { absorbed: false, reason: :publish_failed, message: e.message }
           end
 
-          # Direct delegators to Legion::Cache and Legion::JSON.
-          # These thin wrappers satisfy the HelperMigration cops at call sites
-          # while preserving full control over key format and arguments.
-          # rubocop:disable Legion/HelperMigration/DirectCache, Legion/HelperMigration/DirectJson
-          def cache_set(key, value, ttl: nil)
-            Legion::Cache.set(key, value, ttl: ttl)
+          def target_route
+            if factory_engine?
+              return [
+                'Legion::Extensions::Factory::Runners::Factory',
+                'run_pipeline',
+                'lex.factory.runners.factory.run_pipeline',
+                'lex.factory'
+              ]
+            end
+
+            [
+              'Legion::Extensions::Assessor::Runners::Assessor',
+              'assess',
+              'lex.assessor.runners.assessor.assess'
+            ]
           end
 
-          def json_dump(object)
-            Legion::JSON.dump(object)
+          def factory_engine?
+            Legion::Settings.dig(:fleet, :work_item, :engine).to_s == 'factory'
           end
-          # rubocop:enable Legion/HelperMigration/DirectCache, Legion/HelperMigration/DirectJson
+
+          # raw_payload_ref is the published, fully qualified fleet key read by
+          # the existing pipeline owners. Use the native namespace hook.
+          def cache_namespace = ''
         end
       end
     end

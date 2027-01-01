@@ -2,6 +2,7 @@
 # frozen_string_literal: true
 
 require 'digest'
+require 'legion/logging/helper'
 require 'securerandom'
 
 module Legion
@@ -9,6 +10,8 @@ module Legion
     module Github
       module Absorbers
         module Helpers
+          include Legion::Logging::Helper
+
           FLEET_LABELS = %w[
             fleet:received fleet:implementing fleet:pr-open fleet:escalated
           ].freeze
@@ -29,6 +32,7 @@ module Legion
             type.downcase == 'bot' || login.match?(BOT_PATTERNS)
           end
 
+          # Published absorber predicate name; preserve existing callers.
           def has_fleet_label?(payload) # rubocop:disable Naming/PredicatePrefix
             issue = payload['issue'] || payload[:issue]
             return false unless issue
@@ -45,7 +49,7 @@ module Legion
             IGNORED_ACTIONS.include?(action.to_s)
           end
 
-          def work_item_fingerprint(source:, ref:, title:)
+          def work_item_fingerprint(source:, ref:, title:, **)
             input = "#{source}:#{ref}:#{title}"
             Digest::SHA256.hexdigest(input)
           end
@@ -58,7 +62,8 @@ module Legion
             return false unless defined?(Legion::Settings)
 
             !!Legion::Settings.dig(:transport, :connected)
-          rescue StandardError => _e
+          rescue StandardError => e
+            handle_exception(e, level: :warn, operation: :github_helpers_transport_connected)
             false
           end
         end

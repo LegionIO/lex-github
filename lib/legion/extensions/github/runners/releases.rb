@@ -37,6 +37,7 @@ module Legion
             { result: response.body }
           end
 
+          # Preserve the documented public GitHub keyword contract.
           def create_release(owner:, repo:, tag_name:, name: nil, body: nil, # rubocop:disable Metrics/ParameterLists
                              target_commitish: nil, draft: false, prerelease: false,
                              generate_release_notes: false, **)

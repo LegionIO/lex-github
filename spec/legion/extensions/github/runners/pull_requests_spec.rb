@@ -13,7 +13,12 @@ RSpec.describe Legion::Extensions::Github::Runners::PullRequests do
     end
   end
 
-  before { allow(client).to receive(:connection).and_return(test_connection) }
+  before do
+    allow(client).to receive(:resolve_credential).and_return(
+      token: 'test-token', auth_type: :pat, metadata: { credential_fingerprint: 'test-credential' }
+    )
+    allow(client).to receive(:connection).and_return(test_connection)
+  end
 
   describe '#list_pull_requests' do
     it 'returns pull requests for a repo' do

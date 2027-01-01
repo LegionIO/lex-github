@@ -9,6 +9,7 @@ module Legion
         module Checks
           include Legion::Extensions::Github::Helpers::Client
 
+          # Preserve the documented public GitHub keyword contract.
           def create_check_run(owner:, repo:, name:, head_sha:, status: nil, # rubocop:disable Metrics/ParameterLists
                                conclusion: nil, output: nil, details_url: nil, **)
             payload = { name: name, head_sha: head_sha, status: status,

@@ -11,7 +11,12 @@ RSpec.describe Legion::Extensions::Github::Runners::Gists do
     end
   end
 
-  before { allow(client).to receive(:connection).and_return(test_connection) }
+  before do
+    allow(client).to receive(:resolve_credential).and_return(
+      token: 'test-token', auth_type: :pat, metadata: { credential_fingerprint: 'test-credential' }
+    )
+    allow(client).to receive(:connection).and_return(test_connection)
+  end
 
   describe '#list_gists' do
     it 'returns gists for authenticated user' do

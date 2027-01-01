@@ -1,2 +1,6 @@
 inherit_gem:
   rubocop-legion: config/lex.yml
+
+# Preserve public module/mixin APIs; the user explicitly requires no private helpers.
+Style/ModuleFunction:
+  EnforcedStyle: extend_self

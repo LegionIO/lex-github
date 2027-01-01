@@ -3,7 +3,7 @@
 module Legion
   module Extensions
     module Github
-      VERSION = '0.3.9'
+      VERSION = '0.3.23'
     end
   end
 end

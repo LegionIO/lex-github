@@ -15,6 +15,19 @@ RSpec.describe Legion::Extensions::Github::Helpers::Client do
       expect(conn.headers['Authorization']).to eq('Bearer ghp_explicit')
     end
 
+    it 'uses the selected decoder without changing ordinary client response keys' do
+      [[nil, { 'nested' => { 'value' => 1 } }], [Legion::JSON, { nested: { value: 1 } }]].each do |decoder, expected|
+        conn = helper.connection(token: 'test-token', json_decoder: decoder)
+        conn.adapter :test do |stubs|
+          stubs.post('/graphql') do |request|
+            expect(Legion::JSON.load(request.body)).to eq(query: 'example')
+            [200, { 'Content-Type' => 'application/json' }, '{"nested":{"value":1}}']
+          end
+        end
+        expect(conn.post('/graphql', Legion::JSON.dump({ query: 'example' })).body).to eq(expected)
+      end
+    end
+
     it 'returns a connection without auth when no token is provided and no sources available' do
       allow(helper).to receive(:resolve_credential).and_return(nil)
       conn = helper.connection
@@ -294,15 +307,14 @@ RSpec.describe Legion::Extensions::Github::Helpers::Client do
 
   describe '#resolve_vault_app' do
     before do
-      allow(helper).to receive(:vault_get).with('github/app/private_key').and_return('-----BEGIN RSA PRIVATE KEY-----...')
-      allow(helper).to receive(:vault_get).with('github/app/app_id').and_return('12345')
-      allow(helper).to receive(:vault_get).with('github/app/installation_id').and_return('67890')
+      allow(Legion::Crypt).to receive(:get).with('github/app/private_key').and_return(value: '-----BEGIN RSA PRIVATE KEY-----...')
+      allow(Legion::Crypt).to receive(:get).with('github/app/app_id').and_return(value: '12345')
+      allow(Legion::Crypt).to receive(:get).with('github/app/installation_id').and_return(value: '67890')
       allow(helper).to receive(:fetch_token).and_return(nil)
       allow(helper).to receive(:store_token)
     end
 
     it 'generates a fresh installation token on cache miss' do
-      stub_const('Legion::Crypt', double)
       jwt_result = { result: 'fake-jwt' }
       token_result = { result: { 'token' => 'ghs_fresh', 'expires_at' => '2026-03-30T13:00:00Z' } }
       allow(helper).to receive(:generate_jwt).and_return(jwt_result)

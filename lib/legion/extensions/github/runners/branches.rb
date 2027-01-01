@@ -20,7 +20,7 @@ module Legion
 
             { success: true, ref: create_response.body['ref'], sha: sha }
           rescue StandardError => e
-            log.warn(e.message)
+            handle_exception(e, level: :warn, operation: :github_create_branch)
             { success: false, error: e.message }
           end
 

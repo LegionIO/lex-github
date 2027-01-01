@@ -2,34 +2,7 @@
 # frozen_string_literal: true
 
 require 'spec_helper'
-require 'json'
 require 'securerandom'
-
-# Minimal stubs for isolated testing
-module Legion
-  unless defined?(Legion::Cache)
-    module Cache
-      def self.get(key); end
-      def self.set(key, value, ttl: nil); end
-    end
-  end
-
-  unless defined?(Legion::JSON)
-    module JSON
-      def self.dump(obj)
-        ::JSON.generate(obj)
-      end
-    end
-  end
-
-  unless defined?(Legion::Logging)
-    module Logging
-      def self.info(msg); end
-      def self.warn(msg); end
-      def self.debug(msg); end
-    end
-  end
-end
 
 require 'legion/extensions/github/absorbers/helpers'
 require 'legion/extensions/github/absorbers/issues'
@@ -43,7 +16,7 @@ RSpec.describe Legion::Extensions::Github::Absorbers::Issues do
         'title'  => 'Fix sandbox timeout on macOS',
         'body'   => 'The exec sandbox times out after 30s on macOS ARM64.',
         'labels' => [{ 'name' => 'bug' }],
-        'user'   => { 'login' => 'matt-iverson', 'type' => 'User' }
+        'user'   => { 'login' => 'contributor', 'type' => 'User' }
       },
       'repository' => {
         'full_name'      => 'LegionIO/lex-exec',
@@ -52,7 +25,7 @@ RSpec.describe Legion::Extensions::Github::Absorbers::Issues do
         'default_branch' => 'main',
         'language'       => 'Ruby'
       },
-      'sender'     => { 'login' => 'matt-iverson', 'type' => 'User' }
+      'sender'     => { 'login' => 'contributor', 'type' => 'User' }
     }
   end
 
@@ -94,7 +67,7 @@ RSpec.describe Legion::Extensions::Github::Absorbers::Issues do
 
       it 'stores raw payload in cache' do
         expect(Legion::Cache).to receive(:set).with(
-          /\Afleet:payload:/, anything, ttl: 86_400
+          /\Afleet:payload:/, anything, ttl: 86_400, async: false, phi: false
         )
         described_class.absorb(payload: opened_payload)
       end

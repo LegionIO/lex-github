@@ -115,6 +115,18 @@ RSpec.describe Legion::Extensions::Github::OAuth::Runners::Auth do
       expect(result[:error]).to eq('timeout')
     end
 
+    it 'applies the deadline to repeated slow-down replies without sleeping past expiry' do
+      attempts = 0
+      stubs.post('/login/oauth/access_token') do
+        attempts += 1
+        [200, { 'Content-Type' => 'application/json' }, { error: 'slow_down' }]
+      end
+      expect(runner).not_to receive(:sleep)
+      expect(runner.poll_device_code(client_id: 'example', device_code: 'device', interval: 0, timeout: 0))
+        .to include(error: 'timeout')
+      expect(attempts).to eq(1)
+    end
+
     it 'returns error when device code is denied' do
       stubs.post('/login/oauth/access_token') do
         [200, { 'Content-Type' => 'application/json' },

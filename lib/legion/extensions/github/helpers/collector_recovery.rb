@@ -19,20 +19,25 @@ module Legion
             return result.merge(status: :disabled) unless policy[:enabled] == true && settings[:technical_events][:enabled] == true
             return result.merge(success: false, reason: :data_unavailable) unless data_connected?
 
+            operations = result[:operations]
             collector_readers
             now = Time.now
-            operations = collector_pending_feeds(limit: policy[:batch_size]).map do |feed|
-              collector_classify_pending_feed(feed: feed)
+            scheduler = collector_scheduler_client
+            collector_pending_feeds(limit: policy[:batch_size]).each_with_object(operations) do |feed, retained|
+              retained << collector_classify_pending_feed(feed: feed, scheduler: scheduler)
             end
             remaining = policy[:batch_size] - operations.size
             if remaining.positive?
               operations.concat(collector_stalled_intents(policy: policy, now: now, limit: remaining,
-                                                          seen: operations.filter_map { |row| row[:task_id] }))
+                                                          seen: operations.filter_map { |row| row[:task_id] }, scheduler: scheduler))
             end
-            result.merge(inspected: operations.size, operations: operations, reason: collector_result_reason(operations: operations))
+            result.merge(inspected: operations.size, recovered: operations.count { |row| row[:disposition] == :dispatched },
+                         operations: operations, reason: collector_result_reason(operations: operations))
           rescue LoadError, Sequel::Error => e
             handle_exception(e, level: :warn, operation: :inspect_collector_recovery)
-            { success: false, status: :held, inspected: 0, recovered: 0, operations: [], reason: :collector_schema_unavailable }
+            operations ||= []
+            { success: false, status: :held, inspected: operations.size, recovered: operations.count { |row| row[:disposition] == :dispatched },
+              operations: operations, reason: :collector_schema_unavailable }
           end
 
           def collector_recovery_settings(limit:, **)
@@ -59,7 +64,7 @@ module Legion
             Legion::Extensions::Github::Data::Model::GithubTechnicalFeed.exclude(pending_task_id: nil).order(:id).limit(limit).all
           end
 
-          def collector_classify_pending_feed(feed:, **)
+          def collector_classify_pending_feed(feed:, scheduler: nil, **)
             result = { repository: feed[:repository], task_id: feed[:pending_task_id] }
             task = Legion::Data::Model::Task[feed[:pending_task_id]]
             return result.merge(disposition: :unknown, reason: :original_identity_unavailable) unless collector_pending_task?(task: task, feed: feed)
@@ -67,7 +72,7 @@ module Legion
               return result.merge(disposition: :unknown,
                                   reason:      :pending_source_terminal)
             end
-            return result.merge(disposition: :held, reason: :retained_root_resume_unavailable) unless task[:status] == 'task.completed'
+            return collector_resume_original(task: task, result: result, scheduler: scheduler) unless task[:status] == 'task.completed'
 
             checkpoint, = feed.checkpoint_for(task_id: nil)
             return result.merge(disposition: :unknown, reason: :source_receipt_unavailable) unless checkpoint.is_a?(Hash)
@@ -85,14 +90,14 @@ module Legion
             args && args[:repository] == feed[:repository] && collector_source_task?(task: task, args: args)
           end
 
-          def collector_stalled_intents(policy:, now:, limit:, seen:, **)
+          def collector_stalled_intents(policy:, now:, limit:, seen:, scheduler: nil, **)
             function_ids = collector_function_ids
             return [] if function_ids.empty?
 
             window = (now - policy[:max_age_seconds])..(now - policy[:grace_seconds])
             tasks = Legion::Data::Model::Task.where(function_id: function_ids, status: 'task.queued', cancelled_at: nil, parent_id: nil)
                                              .where(created: window).order(:created, :id).limit(limit).all
-            tasks.filter_map do |task|
+            eligible = tasks.filter_map do |task|
               next if seen.include?(task.id)
               next unless collector_untouched_task?(task: task.values)
 
@@ -102,8 +107,59 @@ module Legion
               next unless collector_scheduled_origin?(task: task, envelope: envelope)
               next if collector_saved_reply_for?(task: task.values)
 
-              { task_id: task.id, repository: args[:repository], disposition: :unsubmitted, reason: :retained_root_resume_unavailable }
+              [task, args]
             end
+            eligible.map do |task, args|
+              collector_resume_original(task: task, result: { task_id: task.id, repository: args[:repository] }, scheduler: scheduler)
+            end
+          end
+
+          def collector_scheduler_client(**)
+            # Optional native receiver added in Scheduler 0.4.12. A standalone
+            # collector never loads or activates an unselected Scheduler.
+            selected = Gem.loaded_specs['lex-scheduler']
+            return unless selected && selected.version >= Gem::Version.new('0.4.12')
+
+            require 'legion/extensions/scheduler/client'
+            Legion::Extensions::Scheduler::Client.new
+          rescue LoadError => e
+            handle_exception(e, level: :warn, operation: :load_collector_scheduler)
+            nil
+          end
+
+          def collector_resume_original(task:, result:, scheduler:, **)
+            unavailable = result.merge(disposition: :held, reason: :retained_root_resume_unavailable)
+            return unavailable unless scheduler
+
+            envelope = collector_json(value: task[:payload])
+            return unavailable unless collector_scheduled_origin?(task: task, envelope: envelope)
+
+            scope = Legion::Settings[:data]
+            return result.merge(disposition: :held, reason: :tenant_scope_unavailable) unless scope.key?(:tenant_id)
+            unless task[:tenant_id] == scope[:tenant_id] && envelope.key?(:tenant_id) && envelope[:tenant_id] == task[:tenant_id]
+              return result.merge(disposition: :held, reason: :tenant_scope_mismatch)
+            end
+
+            receipt = scheduler.resume_occurrence(task_id: task.id, expected_payload: task[:payload])
+            expected = { task_id: task.id, schedule_id: envelope[:schedule_id], occurrence_id: envelope[:occurrence_id] }
+            unless collector_submission_receipt?(receipt: receipt, expected: expected)
+              return result.merge(disposition: :unknown, reason: :recovery_receipt_invalid)
+            end
+
+            result.merge(disposition: receipt[:status], reason: receipt[:reason], submission: receipt)
+          rescue Legion::Transport::PublishRejected, Sequel::Error => e
+            handle_exception(e, level: :warn, operation: :resume_collector_source, task_id: task.id)
+            result.merge(disposition: :unknown, reason: :publication_unverified)
+          end
+
+          def collector_submission_receipt?(receipt:, expected:, **)
+            return false unless receipt.is_a?(Hash) && %i[dispatched accepted unknown held].include?(receipt[:status])
+
+            published = %i[dispatched accepted].include?(receipt[:status])
+            return false unless receipt[:success] == published
+            return false unless expected.all? { |key, value| receipt.key?(key) ? receipt[key] == value : !published }
+
+            !published || (receipt[:occurrence_key].is_a?(String) && !receipt[:occurrence_key].empty?)
           end
 
           def collector_function_ids(**)
@@ -133,6 +189,9 @@ module Legion
           def collector_result_reason(operations:, **)
             return :retained_root_resume_unavailable if operations.any? { |operation| HELD_DISPOSITIONS.include?(operation[:disposition]) }
             return :recovery_identity_unknown if operations.any? { |operation| operation[:disposition] == :unknown }
+
+            return :original_source_dispatched if operations.any? { |operation| operation[:disposition] == :dispatched }
+            return :original_publication_retained if operations.any? { |operation| operation[:disposition] == :accepted }
 
             :no_pending_recovery
           end

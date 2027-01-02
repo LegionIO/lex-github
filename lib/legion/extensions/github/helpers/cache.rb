@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require 'legion/extensions/github/settings'
+
+require 'legion/cache'
 require 'legion/cache/helper'
 
 module Legion
@@ -9,6 +12,7 @@ module Legion
         module Cache
           include Legion::Cache::Helper
 
+          # Published SDK constants remain available; runtime defaults live in settings.rb.
           DEFAULT_TTLS = {
             repo: 600, issue: 120, pull_request: 60, commit: 86_400,
             branch: 120, user: 3600, org: 3600, search: 60
@@ -64,12 +68,14 @@ module Legion
             when /\Agithub:org:/  then configured_ttls[:org]
             when /\Agithub:repo:[^:]+\z/ then configured_ttls[:repo]
             when /:search:/ then configured_ttls[:search]
-            else configured_ttls.fetch(:default, DEFAULT_TTL)
+            else configured_ttls.fetch(:default)
             end
           end
 
           def cache_connected?
             ::Legion::Cache.connected?
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_cache_cache_connected)
             false
@@ -92,13 +98,7 @@ module Legion
           end
 
           def github_cache_ttls
-            return DEFAULT_TTLS.merge(default: DEFAULT_TTL) unless defined?(Legion::Settings)
-
-            overrides = Legion::Settings.dig(:github, :cache, :ttls) || {}
-            DEFAULT_TTLS.merge(default: DEFAULT_TTL).merge(overrides.transform_keys(&:to_sym))
-          rescue StandardError => e
-            handle_exception(e, level: :warn, operation: :github_cache_github_cache_ttls)
-            DEFAULT_TTLS.merge(default: DEFAULT_TTL)
+            Legion::Settings[:github][:cache][:ttls]
           end
         end
       end

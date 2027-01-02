@@ -23,6 +23,13 @@ group :test do
   else
     gem 'legionio', '= 1.9.52'
   end
+  scheduler_sources = ['.ci-dependencies/lex-scheduler', '../../extensions-framework/lex-scheduler'].map { |path| File.expand_path(path, __dir__) }
+  scheduler_source = scheduler_sources.find { |path| File.directory?(path) && File.file?(File.join(path, 'lex-scheduler.gemspec')) }
+  if scheduler_source
+    gem 'lex-scheduler', '>= 0.4.8', path: scheduler_source
+  else
+    gem 'lex-scheduler', '>= 0.4.8'
+  end
   gem 'rake'
   gem 'rspec'
   gem 'rspec_junit_formatter'

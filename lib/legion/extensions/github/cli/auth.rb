@@ -26,6 +26,8 @@ module Legion
             if result[:result]&.dig('access_token') && respond_to?(:store_oauth_token, true)
               user = begin
                 current_user(token: result[:result]['access_token'])
+              rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+                raise e
               rescue StandardError => e
                 handle_exception(e, level: :warn, operation: :github_auth_login)
                 'default'
@@ -54,6 +56,8 @@ module Legion
               headers = response.respond_to?(:headers) ? response.headers : {}
               scopes_header = headers['X-OAuth-Scopes'] || headers['x-oauth-scopes']
               scopes = scopes_header&.split(',')&.map(&:strip)
+            rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+              raise e
             rescue StandardError => e
               handle_exception(e, level: :warn, operation: :github_auth_status)
               user_info = {}

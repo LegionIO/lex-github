@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'legion/extensions/github/settings'
+
 require 'faraday'
 require 'English'
 require 'legion/crypt'
@@ -18,8 +20,8 @@ module Legion
           include Legion::JSON::Helper
           include Legion::Extensions::Github::Helpers::AppAuthentication
 
-          include TokenCache
-          include ScopeRegistry
+          include Legion::Extensions::Github::Helpers::TokenCache
+          include Legion::Extensions::Github::Helpers::ScopeRegistry
 
           CREDENTIAL_RESOLVERS = %i[
             resolve_vault_delegated resolve_settings_delegated
@@ -56,8 +58,6 @@ module Legion
             @skipped_fingerprints << fingerprint if fingerprint
 
             CREDENTIAL_RESOLVERS.each do |method|
-              next unless respond_to?(method, true)
-
               result = send(method)
               next unless result
 
@@ -85,27 +85,27 @@ module Legion
           end
 
           def settings_client_id
-            return nil unless defined?(Legion::Settings)
-
             Legion::Settings.dig(:github, :oauth, :client_id) || Legion::Settings.dig(:github, :app, :client_id)
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_auth_settings_client_id)
             nil
           end
 
           def settings_client_secret
-            return nil unless defined?(Legion::Settings)
-
             Legion::Settings.dig(:github, :app, :client_secret)
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_auth_settings_client_secret)
             nil
           end
 
           def settings_scopes
-            return nil unless defined?(Legion::Settings)
-
             Legion::Settings.dig(:github, :oauth, :scopes)
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_auth_settings_scopes)
             nil
@@ -136,8 +136,6 @@ module Legion
 
           def resolve_credential(owner: nil, repo: nil, **)
             CREDENTIAL_RESOLVERS.each do |method|
-              next unless respond_to?(method, true)
-
               result = send(method)
               next unless result
 
@@ -166,20 +164,22 @@ module Legion
             { token: token, auth_type: :oauth_user,
               expires_at: token_data.fetch(:expires_at) { token_data['expires_at'] },
               metadata: { source: :vault, credential_fingerprint: fp } }
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_client_resolve_vault_delegated)
             nil
           end
 
           def resolve_settings_delegated
-            return nil unless defined?(Legion::Settings)
-
             token = Legion::Settings.dig(:github, :oauth, :access_token)
             return nil unless token
 
             fp = credential_fingerprint(auth_type: :oauth_user, identifier: 'settings_delegated')
             { token: token, auth_type: :oauth_user,
               metadata: { source: :settings, credential_fingerprint: fp } }
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_client_resolve_settings_delegated)
             nil
@@ -198,6 +198,8 @@ module Legion
             { token: token, auth_type: :app_installation,
               metadata: { source: :broker, credential_type: :installation_token,
                           credential_fingerprint: fp } }
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_client_resolve_broker_app)
             nil
@@ -224,7 +226,7 @@ module Legion
 
             expires_at = begin
               Time.parse(token_data['expires_at'])
-            rescue StandardError => e
+            rescue ArgumentError => e
               handle_exception(e, level: :warn, operation: :github_client_resolve_vault_app)
               Time.now + 3600
             end
@@ -234,16 +236,18 @@ module Legion
                                    credential_fingerprint: fp } }
             store_token(**result)
             result
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_client_resolve_vault_app)
             nil
           end
 
           def resolve_settings_app
-            return nil unless defined?(Legion::Settings)
-
             app_id = begin
               Legion::Settings.dig(:github, :app, :app_id)
+            rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+              raise e
             rescue StandardError => e
               handle_exception(e, level: :warn, operation: :github_client_resolve_settings_app)
               nil
@@ -254,12 +258,16 @@ module Legion
 
             key_path = begin
               Legion::Settings.dig(:github, :app, :private_key_path)
+            rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+              raise e
             rescue StandardError => e
               handle_exception(e, level: :warn, operation: :github_client_resolve_settings_app)
               nil
             end
             installation_id = begin
               Legion::Settings.dig(:github, :app, :installation_id)
+            rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+              raise e
             rescue StandardError => e
               handle_exception(e, level: :warn, operation: :github_client_resolve_settings_app)
               nil
@@ -276,7 +284,7 @@ module Legion
 
             expires_at = begin
               Time.parse(token_data['expires_at'])
-            rescue StandardError => e
+            rescue ArgumentError => e
               handle_exception(e, level: :warn, operation: :github_client_resolve_settings_app)
               Time.now + 3600
             end
@@ -286,6 +294,8 @@ module Legion
                                    credential_fingerprint: fp } }
             store_token(**result)
             result
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_client_resolve_settings_app)
             nil
@@ -298,19 +308,21 @@ module Legion
 
             fp = credential_fingerprint(auth_type: :pat, identifier: 'vault_pat')
             { token: token, auth_type: :pat, metadata: { source: :vault, credential_fingerprint: fp } }
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_client_resolve_vault_pat)
             nil
           end
 
           def resolve_settings_pat
-            return nil unless defined?(Legion::Settings)
-
             token = Legion::Settings.dig(:github, :token)
             return nil unless token
 
             fp = credential_fingerprint(auth_type: :pat, identifier: 'settings_pat')
             { token: token, auth_type: :pat, metadata: { source: :settings, credential_fingerprint: fp } }
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_client_resolve_settings_pat)
             nil
@@ -330,6 +342,8 @@ module Legion
             cache_set('github:cli_token', result, ttl: 300) if cache_connected?
             local_cache_set('github:cli_token', result, ttl: 300) if local_cache_connected?
             result
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_client_resolve_gh_cli)
             nil
@@ -340,6 +354,8 @@ module Legion
             return nil unless $CHILD_STATUS&.success? && !output.empty?
 
             output
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_client_gh_cli_token_output)
             nil
@@ -354,7 +370,7 @@ module Legion
           end
 
           def graphql_connection(owner: nil, repo: nil, **)
-            resolved = respond_to?(:resolve_credential, true) ? resolve_credential(owner: owner, repo: repo) : nil
+            resolved = resolve_credential(owner: owner, repo: repo)
             resolved_token = resolved&.dig(:token)
 
             Faraday.new(url: 'https://api.github.com') do |conn|
@@ -373,9 +389,9 @@ module Legion
           end
 
           def credential_fallback?
-            return true unless defined?(Legion::Settings)
-
             Legion::Settings.dig(:github, :credential_fallback) != false
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_client_credential_fallback)
             true

@@ -41,6 +41,8 @@ module Legion
                        { sha: new_commit.body['sha'] })
 
             { success: true, commit_sha: new_commit.body['sha'], tree_sha: new_tree.body['sha'] }
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_commit_files)
             { success: false, error: e.message }

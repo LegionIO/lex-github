@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'legion/extensions/github/settings'
+
 module Legion
   module Extensions
     module Github
@@ -22,6 +24,8 @@ module Legion
             # rubocop:disable-next Legion/Extension/ActorEnabledSideEffects
             def enabled?
               github_poll_settings[:owner] && github_poll_settings[:repo]
+            rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+              raise e
             rescue StandardError => e
               handle_exception(e, level: :warn, operation: :github_webhook_poller_enabled)
               false
@@ -51,12 +55,7 @@ module Legion
             end
 
             def github_poll_settings
-              return {} unless defined?(Legion::Settings)
-
-              Legion::Settings[:github]&.dig(:webhook_poller) || {}
-            rescue StandardError => e
-              handle_exception(e, level: :warn, operation: :github_webhook_poller_github_poll_settings)
-              {}
+              Legion::Settings[:github][:webhook_poller]
             end
 
             def publish_event(event)

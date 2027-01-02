@@ -43,6 +43,8 @@ module Legion
 
           def shutdown
             @server&.close
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_callback_server_shutdown)
             nil
@@ -56,12 +58,12 @@ module Legion
           end
 
           def listen
+            # A callback server accepts requests until a callback or explicit shutdown.
             loop do
               client = @server.accept
               request_line = client.gets
-              loop do
-                line = client.gets
-                break if line.nil? || line.strip.empty?
+              client.each_line do |line|
+                break if line.strip.empty?
               end
 
               if request_line&.include?('/callback?')
@@ -81,6 +83,8 @@ module Legion
           rescue IOError => e
             handle_exception(e, level: :warn, operation: :github_callback_listen)
             nil
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_callback_server_listen)
             @mutex.synchronize do

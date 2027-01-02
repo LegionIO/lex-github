@@ -28,10 +28,7 @@ module Legion
           CACHE_TTL = 86_400 # 24 hours
 
           def description_max_bytes
-            Legion::Settings.dig(:fleet, :work_item, :description_max_bytes) || 32_768
-          rescue StandardError => e
-            handle_exception(e, level: :warn, operation: :github_issues_description_max_bytes)
-            32_768
+            Legion::Settings.dig(:fleet, :work_item, :description_max_bytes) || Legion::Settings[:github][:description_max_bytes]
           end
 
           # Main entry point. Called by the subscription actor when a GitHub

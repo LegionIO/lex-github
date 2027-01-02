@@ -1,6 +1,8 @@
 # lib/legion/extensions/github/absorbers/helpers.rb
 # frozen_string_literal: true
 
+require 'legion/extensions/github/settings'
+
 require 'digest'
 require 'legion/logging/helper'
 require 'securerandom'
@@ -59,9 +61,9 @@ module Legion
           end
 
           def transport_connected?
-            return false unless defined?(Legion::Settings)
-
             !!Legion::Settings.dig(:transport, :connected)
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_helpers_transport_connected)
             false

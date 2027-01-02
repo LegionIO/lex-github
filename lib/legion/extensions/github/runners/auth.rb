@@ -51,6 +51,8 @@ module Legion
               scopes_header = headers['X-OAuth-Scopes'] || headers['x-oauth-scopes']
               scopes = scopes_header&.split(',')&.map(&:strip)
               log.info("[lex-github] auth status: authenticated as #{user_info['login']} (#{cred[:auth_type]})")
+            rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+              raise e
             rescue StandardError => e
               handle_exception(e, level: :warn, operation: :github_auth_status)
             end
@@ -80,6 +82,8 @@ module Legion
             if result[:result]&.dig('access_token')
               user = begin
                 current_user(token: result[:result]['access_token'])
+              rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+                raise e
               rescue StandardError => e
                 handle_exception(e, level: :warn, operation: :github_auth_login)
                 'default'

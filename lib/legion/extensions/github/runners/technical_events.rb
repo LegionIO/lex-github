@@ -22,7 +22,7 @@ module Legion
                                 skip_if_queued: { type: :boolean } }
 
           definition :recover_collectors,
-                     desc: 'Inspect bounded retained collection recovery intents without resubmitting work.',
+                     desc: 'Reconcile bounded original collector intents through native Scheduler receipts.',
                      remote_invocable: true, mcp_exposed: false,
                      inputs: { limit: { type: :integer, required: false } },
                      outputs: { success: { type: :boolean }, status: { type: :symbol }, inspected: { type: :integer },

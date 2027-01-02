@@ -120,6 +120,13 @@ client.verify_signature(payload: request.body.read, signature: request.env['HTTP
 
 Factory issue intake requires `legion-transport >= 1.4.17` for native explicit-exchange routing.
 
+SDK cache and scope TTL defaults are registered through native Settings at the
+existing root `github` keys. Explicit configuration, including disabled
+credential fallback, takes precedence. Runtime integration failures retain
+structured diagnostics; programming faults propagate. PR-file pagination
+honors GitHub's documented [3000-file endpoint maximum](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files),
+and [device polling](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow) retains its original deadline even when GitHub requests a slower interval.
+
 ### Read current PR evidence locally
 
 `client.pull_request_evidence(owner:, repo:, pull_number:, expected_head_sha:)` reads the exact PR and full commit SHA through the configured native connection, including the Enterprise endpoint. It starts no job and makes no mutation. Existing cached PR reads keep their contract.
@@ -326,14 +333,49 @@ retains its task. Older hosts can ignore the condition. Upgrade workers
 before relying on this protection. Neither the checkpoint nor a delayed
 response authorizes republishing a stored task.
 
+### Technical workflow owner
+
+`Legion::Extensions::Github::Workflow::GithubEval` inspects the configured
+GitHub-to-Eval relationship, its schedules and exact saved evaluation receipts.
+Load `legion/extensions/github/workflow/github_eval` and call
+`new(mode: :status).call`, `new(mode: :history, limit: 20).call` or
+`new(mode: :enable, dry_run: true).call`. The call accepts `expected_revision`,
+`chain_id` and exact `relationship_ids`. Status, history and previews do not
+write or fetch GitHub data. Quiet polls cannot replace prior matching evaluations.
+Synapse observation is optional and cannot change ordinary history.
+
+The owner composes only the optional native Host Manifest/Loader and public
+Scheduler reconciliation operation. It performs no direct graph or schedule
+writes. An incompatible installation reports a named conflict. The ordinary
+GitHub SDK and collector do not load those workflow dependencies. Scheduler
+remains generic and never imports GitHub's feed model or collection policy.
+
+The packaged CLI preserves status/history/limit/enable/disable/dry-run,
+JSON/color/config-directory options and failure exits. Its library registration
+for `workflow github-eval` stays dormant while the Host owns that command.
+The compatibility require keeps the existing Host class until that definition
+is retired. Registration and package loading start no workflow or recovery.
+Actual enable remains held before writes until the coordinated root-submission
+and consumer cutover. Native withdrawal of a converted graph preserves IDs,
+schedule definitions and pending history; an unconverted legacy edge stays held.
+No package version or successful preview establishes deployment or activation.
+
 ### Collector recovery receiver
 
 The existing TechnicalEvents subscription also declares `recover_collectors`.
-It reads only GitHub's `GithubTechnicalFeed` rows and the retained generic source
-Task receipt. A completed source with its exact saved result is acknowledged. A
-nonterminal pending source remains held as
-`retained_root_resume_unavailable`; the runner never clears that feed, marks the
+GitHub reads its `GithubTechnicalFeed` rows and the retained generic source
+Task receipt. A completed source with its exact saved result is acknowledged.
+When Scheduler 0.4.12 or later is selected, recovery passes only the original
+Task ID and exact saved payload to its public `Client#resume_occurrence`.
+GitHub requires the current configured native tenant to match the Task and
+recorded source, distinguishing an explicit nil tenant from a missing key.
+Scheduler verifies its original occurrence, key and unchanged source before a
+positively unsubmitted original can be published once. Confirmed publication
+returns its retained receipt. Legacy, changed, terminal or uncertain work is
+held without sending; missing native support reports
+`retained_root_resume_unavailable`. The runner never clears the feed, marks an
 old task complete, publishes a replacement or creates another task.
+`recovered` counts actual original dispatches, not evaluations or new work.
 
 Defaults are `collector_recovery: { enabled: true, grace_seconds: 600,
 max_age_seconds: 604800, batch_size: 5 }` under `extensions.github`. All windows

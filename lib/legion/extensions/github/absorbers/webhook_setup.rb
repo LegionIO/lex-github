@@ -74,6 +74,8 @@ module Legion
               webhook_url:    webhook_url,
               labels_created: labels
             }
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_webhook_setup_setup_fleet_webhook)
             { success: false, error: e.message }

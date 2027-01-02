@@ -146,6 +146,22 @@ RSpec.describe Legion::Extensions::Github::Runners::PullRequests do
       expect(result[:result].size).to eq(101)
     end
 
+    it 'stops at the native 3000-file limit even when every response is full' do
+      pages = []
+      repeated = Faraday::Adapter::Test::Stubs.new
+      conn = Faraday.new do |faraday|
+        faraday.response :json
+        faraday.adapter :test, repeated
+      end
+      repeated.get('/repos/octocat/Hello-World/pulls/42/files') do |request|
+        pages << request.params['page'].to_i
+        [200, { 'Content-Type' => 'application/json' }, page1]
+      end
+      allow(client).to receive(:connection).and_return(conn)
+      expect(client.list_all_pull_request_files(owner: 'octocat', repo: 'Hello-World', pull_number: 42)[:result].size).to eq(3000)
+      expect(pages).to eq((1..30).to_a)
+    end
+
     it 'handles a single page of results' do
       single_stubs = Faraday::Adapter::Test::Stubs.new
       single_conn = Faraday.new(url: 'https://api.github.com') do |conn|

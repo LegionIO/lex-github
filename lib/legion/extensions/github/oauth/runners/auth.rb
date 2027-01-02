@@ -57,10 +57,12 @@ module Legion
             end
 
             def poll_device_code(client_id:, device_code:, interval: 5, timeout: 300, **)
-              deadline = Time.now + timeout
+              deadline = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC) + timeout
               current_interval = interval
+              first_attempt = true
 
-              loop do
+              while first_attempt || ::Process.clock_gettime(::Process::CLOCK_MONOTONIC) < deadline
+                first_attempt = false
                 response = oauth_connection.post('/login/oauth/access_token', {
                                                    client_id:   client_id,
                                                    device_code: device_code,
@@ -72,16 +74,18 @@ module Legion
                 error_key = body[:error]
                 case error_key
                 when 'authorization_pending'
-                  return { error: 'timeout', description: "Device code flow timed out after #{timeout}s" } if Time.now > deadline
-
-                  sleep(current_interval) unless current_interval.zero?
+                  # Keep waiting within the original device-flow deadline.
                 when 'slow_down'
                   current_interval += 5
-                  sleep(current_interval) unless current_interval.zero?
                 else
                   return { error: error_key, description: body[:error_description] }
                 end
+                remaining = deadline - ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
+                break unless remaining.positive?
+
+                sleep([current_interval, remaining].min) unless current_interval.zero?
               end
+              { error: 'timeout', description: "Device code flow timed out after #{timeout}s" }
             end
 
             def revoke_token(client_id:, client_secret:, access_token:, **)

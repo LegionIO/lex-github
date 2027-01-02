@@ -356,11 +356,19 @@ No package version or successful preview establishes deployment or activation.
 ### Collector recovery receiver
 
 The existing TechnicalEvents subscription also declares `recover_collectors`.
-It reads only GitHub's `GithubTechnicalFeed` rows and the retained generic source
-Task receipt. A completed source with its exact saved result is acknowledged. A
-nonterminal pending source remains held as
-`retained_root_resume_unavailable`; the runner never clears that feed, marks the
+GitHub reads its `GithubTechnicalFeed` rows and the retained generic source
+Task receipt. A completed source with its exact saved result is acknowledged.
+When Scheduler 0.4.12 or later is selected, recovery passes only the original
+Task ID and exact saved payload to its public `Client#resume_occurrence`.
+GitHub requires the current configured native tenant to match the Task and
+recorded source, distinguishing an explicit nil tenant from a missing key.
+Scheduler verifies its original occurrence, key and unchanged source before a
+positively unsubmitted original can be published once. Confirmed publication
+returns its retained receipt. Legacy, changed, terminal or uncertain work is
+held without sending; missing native support reports
+`retained_root_resume_unavailable`. The runner never clears the feed, marks an
 old task complete, publishes a replacement or creates another task.
+`recovered` counts actual original dispatches, not evaluations or new work.
 
 Defaults are `collector_recovery: { enabled: true, grace_seconds: 600,
 max_age_seconds: 604800, batch_size: 5 }` under `extensions.github`. All windows

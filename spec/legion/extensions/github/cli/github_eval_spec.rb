@@ -15,8 +15,9 @@ RSpec.describe Legion::Extensions::Github::CLI::GithubEval do
 
   it 'loads the SDK independently and keeps native owner registration dormant behind the Host command' do
     script = <<~RUBY
+      previous_features = $LOADED_FEATURES.dup
       require 'legion/extensions/github'
-      independent = !$LOADED_FEATURES.any? { |path| path.include?('/workflow/github_eval') || path.include?('/scheduler/') }
+      independent = ($LOADED_FEATURES - previous_features).none? { |path| path.include?('/workflow/github_eval') || path.include?('/scheduler/') }
       require 'legion/cli'
       unless Legion::CLI.respond_to?(:register_library_commands)
         puts Legion::JSON.dump({ independent: independent, supported: false })
@@ -41,7 +42,7 @@ RSpec.describe Legion::Extensions::Github::CLI::GithubEval do
                                 conflict: conflict, legacy: legacy })
     RUBY
     stdout, stderr, status = Open3.capture3(RbConfig.ruby, '-Ilib', '-e', script)
-    expect(status.success?).to be(true), stderr
+    expect(status.success?).to be(true), "#{stderr}\n#{stdout}"
     report = Legion::JSON.load(stdout.lines.last)
     expect(report[:independent]).to be(true)
     expect(report).to include(dormant: include(%w[workflow github_eval]), repeated: true, retained: true, conflict: true, legacy: true) if report[:supported]

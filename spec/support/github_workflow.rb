@@ -11,8 +11,9 @@ module GithubWorkflowFixture
       require 'legion/extensions/scheduler/data/models/schedule'
       require 'legion/extensions/scheduler/data/models/schedule_occurrence'
       require 'legion/extensions/scheduler/data/models/schedule_log'
+      require 'legion/extensions/scheduler/data/models/schedule_collector_recovery'
       [Legion::Extensions::Scheduler::Data::Model::Schedule, Legion::Extensions::Scheduler::Data::Model::ScheduleOccurrence,
-       Legion::Extensions::Scheduler::Data::Model::ScheduleLog].each do |model|
+       Legion::Extensions::Scheduler::Data::Model::ScheduleLog, Legion::Extensions::Scheduler::Data::Model::ScheduleCollectorRecovery].each do |model|
         Legion::Data::Models.bind_model(model: model)
       end
       original = Legion::Settings.loader.settings[:extensions]

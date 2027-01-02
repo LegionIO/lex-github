@@ -50,7 +50,7 @@ module Legion
             return inspection if %i[status history].include?(@mode)
 
             configure_feed if @mode == :enable
-            raise Conflict, 'Activation prerequisite: native bound root submission and consumer readiness are unavailable' if @mode == :enable && !@dry_run
+            raise Conflict, 'Activation prerequisite: coordinated source submission and consumer readiness are unverified' if @mode == :enable && !@dry_run
 
             reconcile
           rescue Sequel::Error => e

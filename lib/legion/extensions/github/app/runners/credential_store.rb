@@ -36,6 +36,8 @@ module Legion
             def load_oauth_token(user:, **)
               data = begin
                 vault_get("oauth/#{user}/token")
+              rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+                raise e
               rescue StandardError => e
                 handle_exception(e, level: :warn, operation: :github_credential_store_load_oauth_token)
                 nil

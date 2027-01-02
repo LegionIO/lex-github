@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'legion/extensions/github/settings'
+
 require 'digest'
 require 'legion/crypt'
 require 'legion/logging/helper'
@@ -86,6 +88,8 @@ module Legion
             fingerprints << credential_fingerprint(auth_type: :env, identifier: 'env')
 
             fingerprints.uniq
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_webhooks_resolve_known_fingerprints)
             []
@@ -96,18 +100,22 @@ module Legion
           end
 
           def settings_delegated_configured?
-            defined?(Legion::Settings) && safe_settings_dig(:github, :oauth, :access_token)
+            safe_settings_dig(:github, :oauth, :access_token)
           end
 
           def safe_vault_get(path)
             vault_get(path)
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_webhooks_safe_vault_get)
             nil
           end
 
           def safe_settings_dig(*keys)
-            Legion::Settings.dig(*keys) if defined?(Legion::Settings)
+            Legion::Settings.dig(*keys)
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_webhooks_safe_settings_dig)
             nil
@@ -122,30 +130,15 @@ module Legion
           end
 
           def scope_org_ttl
-            return 3600 unless defined?(Legion::Settings)
-
-            Legion::Settings.dig(:github, :scope_registry, :org_ttl) || 3600
-          rescue StandardError => e
-            handle_exception(e, level: :warn, operation: :github_scope_registry_scope_org_ttl)
-            3600
+            Legion::Settings[:github][:scope_registry][:org_ttl]
           end
 
           def scope_repo_ttl
-            return 300 unless defined?(Legion::Settings)
-
-            Legion::Settings.dig(:github, :scope_registry, :repo_ttl) || 300
-          rescue StandardError => e
-            handle_exception(e, level: :warn, operation: :github_scope_registry_scope_repo_ttl)
-            300
+            Legion::Settings[:github][:scope_registry][:repo_ttl]
           end
 
           def scope_denied_ttl
-            return 300 unless defined?(Legion::Settings)
-
-            Legion::Settings.dig(:github, :scope_registry, :denied_ttl) || 300
-          rescue StandardError => e
-            handle_exception(e, level: :warn, operation: :github_scope_registry_scope_denied_ttl)
-            300
+            Legion::Settings[:github][:scope_registry][:denied_ttl]
           end
         end
       end

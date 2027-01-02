@@ -2,6 +2,7 @@
 
 require 'legion/logging/helper'
 require 'legion/json'
+require 'legion/json/helper'
 require 'legion/extensions/github/version'
 require 'legion/extensions/github/settings'
 require 'legion/extensions/github/errors'
@@ -65,6 +66,7 @@ module Legion
   module Extensions
     module Github
       extend Legion::Logging::Helper
+      extend Legion::JSON::Helper
 
       extend Legion::Extensions::Core if Legion::Extensions.const_defined? :Core, false
 
@@ -120,6 +122,8 @@ module Legion
           ::File.write(manifest_path, json_pretty_generate('gem' => 'lex-github', 'version' => VERSION,
                                                            'alias' => 'github', 'commands' => serialized))
         end
+      rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+        raise e
       rescue StandardError => e
         handle_exception(e, level: :warn, operation: :github_cli_manifest)
       end

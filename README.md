@@ -120,6 +120,13 @@ client.verify_signature(payload: request.body.read, signature: request.env['HTTP
 
 Factory issue intake requires `legion-transport >= 1.4.17` for native explicit-exchange routing.
 
+SDK cache and scope TTL defaults are registered through native Settings at the
+existing root `github` keys. Explicit configuration, including disabled
+credential fallback, takes precedence. Runtime integration failures retain
+structured diagnostics; programming faults propagate. PR-file pagination
+honors GitHub's documented [3000-file endpoint maximum](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files),
+and [device polling](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow) retains its original deadline even when GitHub requests a slower interval.
+
 ### Read current PR evidence locally
 
 `client.pull_request_evidence(owner:, repo:, pull_number:, expected_head_sha:)` reads the exact PR and full commit SHA through the configured native connection, including the Enterprise endpoint. It starts no job and makes no mutation. Existing cached PR reads keep their contract.

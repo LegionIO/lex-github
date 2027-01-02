@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'legion/extensions/github/settings'
+
 module Legion
   module Extensions
     module Github
@@ -39,17 +41,14 @@ module Legion
                 expires_at: Time.parse(token_result[:result]['expires_at'])
               )
               log.info('App::Actor::TokenRefresh: installation token refreshed')
+            rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+              raise e
             rescue StandardError => e
               handle_exception(e, level: :warn, operation: :github_token_refresh_manual)
             end
 
             def github_app_settings
-              return {} unless defined?(Legion::Settings)
-
-              Legion::Settings[:github]&.dig(:app) || {}
-            rescue StandardError => e
-              handle_exception(e, level: :warn, operation: :github_token_refresh_github_app_settings)
-              {}
+              Legion::Settings[:github][:app]
             end
 
             def token_cache

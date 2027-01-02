@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'legion/extensions/github/settings'
+
 require 'legion/crypt/helper'
 
 module Legion
@@ -28,6 +30,8 @@ module Legion
             # rubocop:disable-next Legion/Extension/ActorEnabledSideEffects
             def enabled?
               oauth_settings[:client_id] && oauth_settings[:client_secret]
+            rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+              raise e
             rescue StandardError => e
               handle_exception(e, level: :warn, operation: :github_token_refresh_enabled)
               false
@@ -50,21 +54,20 @@ module Legion
 
               store_delegated_token(result[:result])
               log.info('OAuth::Actor::TokenRefresh: delegated token refreshed')
+            rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+              raise e
             rescue StandardError => e
               handle_exception(e, level: :warn, operation: :github_token_refresh_manual)
             end
 
             def oauth_settings
-              return {} unless defined?(Legion::Settings)
-
-              Legion::Settings[:github]&.dig(:oauth) || {}
-            rescue StandardError => e
-              handle_exception(e, level: :warn, operation: :github_token_refresh_oauth_settings)
-              {}
+              Legion::Settings[:github][:oauth]
             end
 
             def fetch_delegated_token
               vault_get('oauth/delegated/token')
+            rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+              raise e
             rescue StandardError => e
               handle_exception(e, level: :warn, operation: :github_token_refresh_fetch_delegated_token)
               nil
@@ -72,6 +75,8 @@ module Legion
 
             def store_delegated_token(token_data)
               vault_write('oauth/delegated/token', **token_data)
+            rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+              raise e
             rescue StandardError => e
               handle_exception(e, level: :warn, operation: :github_token_refresh_store_delegated_token)
             end

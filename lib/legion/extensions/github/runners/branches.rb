@@ -19,6 +19,8 @@ module Legion
                                                                             { ref: "refs/heads/#{branch}", sha: sha })
 
             { success: true, ref: create_response.body['ref'], sha: sha }
+          rescue NotImplementedError, ArgumentError, NameError, TypeError, FrozenError => e
+            raise e
           rescue StandardError => e
             handle_exception(e, level: :warn, operation: :github_create_branch)
             { success: false, error: e.message }

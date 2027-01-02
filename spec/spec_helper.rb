@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+# Select the supported local connector before Transport defines its classes.
+ENV['LEGION_MODE'] = 'lite'
+
 require 'simplecov'
 SimpleCov.start
 

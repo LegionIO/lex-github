@@ -53,18 +53,16 @@ module Legion
 
           def list_all_pull_request_files(owner:, repo:, pull_number:, **)
             all_files = []
-            page = 1
             per_page = 100
 
-            loop do
+            # GitHub's native endpoint exposes at most 3000 files, 100 per page.
+            1.upto(30) do |page|
               batch = connection(owner: owner, repo: repo, **).get(
                 "/repos/#{owner}/#{repo}/pulls/#{pull_number}/files",
                 { per_page: per_page, page: page }
               ).body
               all_files.concat(batch)
               break if batch.size < per_page
-
-              page += 1
             end
 
             { result: all_files }

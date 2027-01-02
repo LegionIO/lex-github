@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'legion/settings'
+
 module Legion
   module Extensions
     module Github
@@ -9,6 +11,17 @@ module Legion
                    technical[-_ ]?(?:events|canary)|auto[-_ ]?generated|bot[-_ ]?generated)(?![a-z0-9])|
                    (?:^|\s)fleet:\s*(?:received|implementing|pr-open|escalated|attempt-\d+)\b|^fleet:\s|
                    \[(?:codex|copilot|claude)\]|^(?:trial|canary|autofix)(?:$|[-_/]|\s+work\b)}ix
+
+      # Preserve the published standalone SDK's root github configuration keys.
+      def self.sdk_default_settings(**)
+        {
+          credential_fallback: true, description_max_bytes: 32_768,
+          app: {}, oauth: {}, webhook_poller: {},
+          cache: { ttls: { repo: 600, issue: 120, pull_request: 60, commit: 86_400, branch: 120,
+                           user: 3600, org: 3600, search: 60, default: 300 } },
+          scope_registry: { org_ttl: 3600, repo_ttl: 300, denied_ttl: 300 }
+        }
+      end
 
       def self.default_settings(**)
         {
@@ -39,3 +52,5 @@ module Legion
     end
   end
 end
+
+Legion::Settings.merge_settings(:github, Legion::Extensions::Github.sdk_default_settings)

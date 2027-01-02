@@ -7,6 +7,11 @@
 - Preserve the existing Host command until explicit owner cutover; keep collection and retained-source recovery independent of workflow installation.
 - Reconcile only an original positively unsubmitted collector through optional Scheduler 0.4.12 support; retain accepted and uncertain publication evidence without replacement work.
 
+### Fixed
+- Use declared native Settings and canonical SDK defaults without presence fallbacks, preserve explicit overrides, and expose programming faults.
+- Bound OAuth polling and PR-file pagination while retaining the callback server lifecycle and published SDK response shapes.
+- Select native lite transport explicitly in source tests so CI and local integration use the same connector.
+
 ## [0.3.23] - 2027-01-01
 
 ### Fixed

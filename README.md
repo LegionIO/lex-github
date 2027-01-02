@@ -326,6 +326,33 @@ retains its task. Older hosts can ignore the condition. Upgrade workers
 before relying on this protection. Neither the checkpoint nor a delayed
 response authorizes republishing a stored task.
 
+### Technical workflow owner
+
+`Legion::Extensions::Github::Workflow::GithubEval` inspects the configured
+GitHub-to-Eval relationship, its schedules and exact saved evaluation receipts.
+Load `legion/extensions/github/workflow/github_eval` and call
+`new(mode: :status).call`, `new(mode: :history, limit: 20).call` or
+`new(mode: :enable, dry_run: true).call`. The call accepts `expected_revision`,
+`chain_id` and exact `relationship_ids`. Status, history and previews do not
+write or fetch GitHub data. Quiet polls cannot replace prior matching evaluations.
+Synapse observation is optional and cannot change ordinary history.
+
+The owner composes only the optional native Host Manifest/Loader and public
+Scheduler reconciliation operation. It performs no direct graph or schedule
+writes. An incompatible installation reports a named conflict. The ordinary
+GitHub SDK and collector do not load those workflow dependencies. Scheduler
+remains generic and never imports GitHub's feed model or collection policy.
+
+The packaged CLI preserves status/history/limit/enable/disable/dry-run,
+JSON/color/config-directory options and failure exits. Its library registration
+for `workflow github-eval` stays dormant while the Host owns that command.
+The compatibility require keeps the existing Host class until that definition
+is retired. Registration and package loading start no workflow or recovery.
+Actual enable remains held before writes until the coordinated root-submission
+and consumer cutover. Native withdrawal of a converted graph preserves IDs,
+schedule definitions and pending history; an unconverted legacy edge stays held.
+No package version or successful preview establishes deployment or activation.
+
 ### Collector recovery receiver
 
 The existing TechnicalEvents subscription also declares `recover_collectors`.

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.24] - 2027-01-02
+
+### Added
+- Restore the GitHub-owned technical workflow inspection, exact evaluation history and dormant CLI through optional native workflow and schedule interfaces.
+- Preserve the existing Host command until explicit owner cutover; keep collection and retained-source recovery independent of workflow installation.
+
 ## [0.3.23] - 2027-01-01
 
 ### Fixed

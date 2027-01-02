@@ -50,6 +50,17 @@ require 'legion/extensions/github/absorbers/webhook_setup'
 require 'legion/extensions/github/client'
 require 'legion/extensions/github/cli/runner'
 
+# Optional Host command registration preserves the existing binding until cutover.
+# Ordinary SDK loading neither imports the Host nor starts a workflow.
+if defined?(Legion::CLI::Main) && Legion::CLI.respond_to?(:register_library_commands)
+  require 'legion/extensions/github/cli/github_eval'
+  Legion::CLI.register_library_commands(
+    gem_name: 'lex-github',
+    commands: [{ path: %w[workflow github-eval], command_class: Legion::Extensions::Github::CLI::GithubEval,
+                 description: 'Schedule configured GitHub repositories for independent Eval checks through Tasker and Synapse' }]
+  )
+end
+
 module Legion
   module Extensions
     module Github
